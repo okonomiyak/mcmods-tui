@@ -2,6 +2,9 @@
 name = "mcmods-tui"
 version = "0.1.0"
 edition = "2024"
+description = "Minecraft サーバーの mods フォルダを管理する vim 風 TUI"
+license = "MIT"
+repository = "https://github.com/okonomiyak/mcmods-tui"
 
 [dependencies]
 anyhow = "1.0.105"
