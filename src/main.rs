@@ -1,3 +1,111 @@
-fn main() {
-    println!("Hello, world!");
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+use clap::Parser;
+use mcmods_tui::api::{CheckConfig, run_check};
+use mcmods_tui::app::{App, Effect, Options};
+use mcmods_tui::event::{AppEvent, spawn_input_thread};
+use mcmods_tui::mods::{Loader, scan_dir};
+use mcmods_tui::ui;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::JoinHandle;
+
+/// Minecraft サーバーの mods フォルダを管理する TUI
+#[derive(Parser, Debug)]
+#[command(version, about)]
+struct Cli {
+    /// mods フォルダ
+    #[arg(default_value = "mods")]
+    dir: PathBuf,
+    /// 更新チェック対象の Minecraft バージョン (省略時は自動推定)
+    #[arg(long)]
+    mc_version: Option<String>,
+    /// 更新チェック対象のローダー (省略時は自動推定)
+    #[arg(long, value_enum)]
+    loader: Option<Loader>,
+    /// ネットワークを使った更新チェックをしない
+    #[arg(long)]
+    offline: bool,
+}
+
+fn spawn_scan(dir: PathBuf, generation: u64, tx: UnboundedSender<AppEvent>) {
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(move || scan_dir(&dir))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| format!("{e:#}")));
+        let _ = tx.send(AppEvent::Scanned { generation, result });
+    });
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    if !cli.dir.is_dir() {
+        bail!(
+            "{} はフォルダではありません (mods フォルダを指定してください)",
+            cli.dir.display()
+        );
+    }
+    let cfg = CheckConfig::new(cli.mc_version.clone(), cli.loader);
+    let mut app = App::new(
+        cli.dir.clone(),
+        cli.mc_version,
+        cli.loader,
+        Options {
+            offline: cli.offline,
+        },
+    );
+
+    let mut terminal = ratatui::init();
+    let result = run(&mut terminal, &mut app, cfg).await;
+    ratatui::restore();
+    result
+}
+
+async fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    cfg: CheckConfig,
+) -> Result<()> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
+    spawn_input_thread(tx.clone());
+    spawn_scan(app.dir.clone(), app.generation, tx.clone());
+    let mut check_task: Option<JoinHandle<()>> = None;
+
+    loop {
+        terminal.draw(|f| ui::draw(f, app))?;
+        let Some(first) = rx.recv().await else {
+            break;
+        };
+        let mut batch = vec![first];
+        while let Ok(ev) = rx.try_recv() {
+            batch.push(ev);
+        }
+        for ev in batch {
+            match app.handle_event(ev) {
+                None => {}
+                Some(Effect::Reload) => {
+                    if let Some(t) = check_task.take() {
+                        t.abort();
+                    }
+                    spawn_scan(app.dir.clone(), app.generation, tx.clone());
+                }
+                Some(Effect::StartCheck { generation, items }) => {
+                    let cfg = cfg.clone();
+                    let tx = tx.clone();
+                    check_task = Some(tokio::spawn(async move {
+                        run_check(&cfg, items, &|msg| {
+                            let _ = tx.send(AppEvent::Check { generation, msg });
+                        })
+                        .await;
+                    }));
+                }
+            }
+        }
+        if app.should_quit {
+            break;
+        }
+    }
+    Ok(())
 }
