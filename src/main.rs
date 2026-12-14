@@ -5,6 +5,7 @@ use clap::Parser;
 use mcmods_tui::api::{CheckConfig, run_check};
 use mcmods_tui::app::{App, Effect, Options};
 use mcmods_tui::event::{AppEvent, spawn_input_thread};
+use mcmods_tui::export::{ExportFormat, run_cli};
 use mcmods_tui::mods::{Loader, scan_dir};
 use mcmods_tui::ui;
 use tokio::sync::mpsc::UnboundedSender;
@@ -26,6 +27,12 @@ struct Cli {
     /// ネットワークを使った更新チェックをしない
     #[arg(long)]
     offline: bool,
+    /// TUI を開かず、一覧を書き出して終了する (md / csv / json)
+    #[arg(long, value_enum)]
+    export: Option<ExportFormat>,
+    /// --export の出力先 (省略時は標準出力)
+    #[arg(long, requires = "export")]
+    output: Option<PathBuf>,
 }
 
 fn spawn_scan(dir: PathBuf, generation: u64, tx: UnboundedSender<AppEvent>) {
@@ -48,6 +55,9 @@ async fn main() -> Result<()> {
         );
     }
     let cfg = CheckConfig::new(cli.mc_version.clone(), cli.loader);
+    if let Some(fmt) = cli.export {
+        return run_cli(&cli.dir, &cfg, cli.offline, fmt, cli.output.as_deref()).await;
+    }
     let mut app = App::new(
         cli.dir.clone(),
         cli.mc_version,

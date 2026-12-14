@@ -37,6 +37,7 @@ pub const HELP_LINES: &[&str] = &[
     "  :e :e! :reload       再読込",
     "  :filter all|update|disabled|notfound|deps|client   絞込",
     "  :sort name|status|update|source                    並び順",
+    "  :export md|csv|json [パス]   表示中の行を書き出し (既定 ./mods-list.<拡張子>)",
     "  :h :help             このヘルプ",
     "その他",
     "  q / ZZ / ZQ / Ctrl-c 終了",

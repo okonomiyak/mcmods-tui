@@ -7,6 +7,7 @@ use ratatui::widgets::TableState;
 
 use crate::api::{CheckItem, CheckMsg, UpdateStatus};
 use crate::event::AppEvent;
+use crate::export::{ExportFormat, write_export};
 use crate::mods::deps;
 use crate::mods::toggle::toggle_entry;
 use crate::mods::{Loader, ModEntry};
@@ -402,7 +403,7 @@ impl App {
         }
     }
 
-    fn apply_check(&mut self, msg: CheckMsg) {
+    pub fn apply_check(&mut self, msg: CheckMsg) {
         match msg {
             CheckMsg::Progress(p) => self.progress = p,
             CheckMsg::Detected { mc, loader } => {
@@ -998,6 +999,23 @@ impl App {
         None
     }
 
+    fn run_export(&mut self, args: &str) {
+        let mut it = args.splitn(2, char::is_whitespace);
+        let fmt = it.next().unwrap_or("");
+        let path = it.next().map(str::trim).filter(|p| !p.is_empty());
+        let Some(fmt) = ExportFormat::parse(fmt) else {
+            self.set_message(
+                "E474: 形式を指定してください (:export md|csv|json [パス])",
+                true,
+            );
+            return;
+        };
+        match write_export(&self.visible_entries(), fmt, path) {
+            Ok((n, shown)) => self.set_message(format!("{n}件を {shown} に書き出しました"), false),
+            Err(e) => self.set_message(format!("書き出しに失敗しました: {e:#}"), true),
+        }
+    }
+
     pub fn set_filter(&mut self, f: Filter) {
         self.filter = f;
         self.rebuild_view();
@@ -1023,6 +1041,9 @@ impl App {
             "e" | "e!" | "reload" | "edit" => return self.request_reload(),
             "h" | "help" => self.show_help = true,
             "noh" | "nohlsearch" => self.hlsearch = false,
+            c if c == "export" || c.starts_with("export ") => {
+                self.run_export(c["export".len()..].trim());
+            }
             c if c == "filter" || c.starts_with("filter ") => {
                 match Filter::parse(c["filter".len()..].trim()) {
                     Some(f) => self.set_filter(f),
