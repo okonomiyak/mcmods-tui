@@ -206,7 +206,7 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_help(f: &mut Frame, area: Rect) {
-    let w = 68u16.min(area.width);
+    let w = 76u16.min(area.width);
     let h = (HELP_LINES.len() as u16 + 2).min(area.height);
     let [_, mid, _] = Layout::vertical([
         Constraint::Fill(1),
