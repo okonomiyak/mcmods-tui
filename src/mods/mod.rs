@@ -1,5 +1,6 @@
 //! mods フォルダの走査とエントリ定義。
 
+pub mod deps;
 pub mod hash;
 pub mod metadata;
 pub mod testutil;
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 
-use crate::api::UpdateStatus;
+use crate::api::{ProjectInfo, UpdateInfo, UpdateStatus};
 
 /// Mod ローダー。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ValueEnum)]
@@ -78,6 +79,20 @@ pub struct ModEntry {
     pub sha1: String,
     pub cf_fingerprint: u32,
     pub update: UpdateStatus,
+    /// 自身の MOD ID。
+    pub mod_ids: Vec<String>,
+    /// 提供する ID (自身 + provides + 内包 jar)。
+    pub provides: Vec<String>,
+    /// 必須依存の ID。
+    pub depends: Vec<String>,
+    /// クライアント専用か (メタデータまたは Modrinth の情報)。
+    pub client_only: bool,
+    /// 有効な MOD から提供されていない必須依存 (全体から再計算される)。
+    pub missing_deps: Vec<String>,
+    /// Modrinth のプロジェクト情報。
+    pub project: Option<ProjectInfo>,
+    /// 更新適用に必要な情報 (`UpdateStatus::Available` のとき)。
+    pub update_info: Option<UpdateInfo>,
 }
 
 /// `.jar` / `.jar.disabled` かを判定し、有効かどうかを返す。
@@ -121,6 +136,13 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
         sha1: String::new(),
         cf_fingerprint: 0,
         update: UpdateStatus::Pending,
+        mod_ids: Vec::new(),
+        provides: Vec::new(),
+        depends: Vec::new(),
+        client_only: false,
+        missing_deps: Vec::new(),
+        project: None,
+        update_info: None,
     };
     match std::fs::read(path) {
         Err(e) => {
@@ -134,6 +156,10 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
                     entry.name = meta.name.unwrap_or(stem);
                     entry.version = meta.version.unwrap_or_else(|| "?".to_string());
                     entry.loader = meta.loader;
+                    entry.mod_ids = meta.mod_ids;
+                    entry.provides = meta.provides;
+                    entry.depends = meta.depends;
+                    entry.client_only = meta.client_only;
                 }
                 Err(e) => {
                     entry.update = UpdateStatus::Error(format!("jar を解析できません: {e}"));

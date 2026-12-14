@@ -66,6 +66,46 @@ impl UpdateStatus {
     }
 }
 
+/// Modrinth のプロジェクト情報。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
+}
+
+impl ProjectInfo {
+    /// ページ URL (slug が分かる場合)。
+    pub fn page_url(&self) -> Option<String> {
+        (!self.slug.is_empty()).then(|| format!("https://modrinth.com/mod/{}", self.slug))
+    }
+}
+
+/// ダウンロードするファイル。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadFile {
+    pub url: String,
+    pub filename: String,
+    pub sha1: Option<String>,
+}
+
+/// 更新適用に必要な情報。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateInfo {
+    Modrinth {
+        version_id: String,
+        file: Option<DownloadFile>,
+        /// (project_id, dependency_type)
+        dependencies: Vec<(String, String)>,
+    },
+    CurseForge {
+        mod_id: u64,
+        file_id: u64,
+        filename: String,
+        website_url: Option<String>,
+    },
+}
+
 /// 更新チェックの設定。
 #[derive(Debug, Clone)]
 pub struct CheckConfig {
@@ -112,6 +152,14 @@ pub enum CheckMsg {
         loader: Option<Loader>,
     },
     Status(String, UpdateStatus),
+    /// Modrinth で識別できたプロジェクトの情報 (sha1 ごと)。
+    Project {
+        sha1: String,
+        info: ProjectInfo,
+        client_only: bool,
+    },
+    /// 更新適用に必要な情報 (sha1 ごと)。
+    Update(String, UpdateInfo),
     Done,
 }
 
@@ -260,6 +308,34 @@ pub async fn run_check(
         });
     }
 
+    // プロジェクト情報 (クライアント専用判定・ページ URL 用)。失敗しても続行する。
+    if !identified.is_empty() {
+        let mut ids: Vec<String> = identified.values().map(|v| v.project_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids.retain(|i| !i.is_empty());
+        let projects: HashMap<String, modrinth::Project> = if ids.is_empty() {
+            HashMap::new()
+        } else {
+            mr.projects(&ids)
+                .await
+                .map(|v| v.into_iter().map(|p| (p.id.clone(), p)).collect())
+                .unwrap_or_default()
+        };
+        for (sha1, v) in &identified {
+            let p = projects.get(&v.project_id);
+            emit(CheckMsg::Project {
+                sha1: sha1.clone(),
+                info: ProjectInfo {
+                    id: v.project_id.clone(),
+                    slug: p.map(|p| p.slug.clone()).unwrap_or_default(),
+                    title: p.map(|p| p.title.clone()).unwrap_or_default(),
+                },
+                client_only: p.is_some_and(|p| p.server_side == "unsupported"),
+            });
+        }
+    }
+
     // 3. Modrinth の最新版
     let found: Vec<String> = hashes
         .iter()
@@ -271,6 +347,7 @@ pub async fn run_check(
         .filter(|i| !identified.contains_key(&i.sha1))
         .collect();
     let mut finished: HashMap<String, UpdateStatus> = HashMap::new();
+    let mut infos: HashMap<String, UpdateInfo> = HashMap::new();
     if !found.is_empty() {
         modrinth_latest(
             &mr,
@@ -279,11 +356,15 @@ pub async fn run_check(
             mc.as_deref(),
             loader,
             &mut finished,
+            &mut infos,
         )
         .await;
     }
     for (h, st) in finished.drain() {
         emit(CheckMsg::Status(h, st));
+    }
+    for (h, info) in infos.drain() {
+        emit(CheckMsg::Update(h, info));
     }
 
     // 4. 残りを CurseForge で照合
@@ -302,7 +383,16 @@ pub async fn run_check(
                 emit(CheckMsg::Progress("CurseForge 照合中…".into()));
                 let cf = curseforge::CurseForgeClient::new(&cfg.curseforge_base, key);
                 let mut out = HashMap::new();
-                let det = curseforge::check(&cf, &remaining, mc.as_deref(), loader, &mut out).await;
+                let mut cf_infos = HashMap::new();
+                let det = curseforge::check(
+                    &cf,
+                    &remaining,
+                    mc.as_deref(),
+                    loader,
+                    &mut out,
+                    &mut cf_infos,
+                )
+                .await;
                 if let Some((m, l)) = det
                     && ((mc.is_none() && m.is_some()) || (loader.is_none() && l.is_some()))
                 {
@@ -313,6 +403,9 @@ pub async fn run_check(
                 }
                 for (h, st) in out {
                     emit(CheckMsg::Status(h, st));
+                }
+                for (h, info) in cf_infos {
+                    emit(CheckMsg::Update(h, info));
                 }
             }
         }
@@ -328,6 +421,7 @@ async fn modrinth_latest(
     mc: Option<&str>,
     loader: Option<Loader>,
     out: &mut HashMap<String, UpdateStatus>,
+    infos: &mut HashMap<String, UpdateInfo>,
 ) {
     let (Some(mc), Some(loader)) = (mc, loader) else {
         let why = if mc.is_none() {
@@ -360,6 +454,24 @@ async fn modrinth_latest(
                         if l.id == cur.id || l.date_published <= cur.date_published {
                             UpdateStatus::UpToDate(Source::Modrinth)
                         } else {
+                            infos.insert(
+                                h.clone(),
+                                UpdateInfo::Modrinth {
+                                    version_id: l.id.clone(),
+                                    file: l.primary_file().map(|f| DownloadFile {
+                                        url: f.url.clone(),
+                                        filename: f.filename.clone(),
+                                        sha1: f.hashes.get("sha1").cloned(),
+                                    }),
+                                    dependencies: l
+                                        .dependencies
+                                        .iter()
+                                        .filter_map(|d| {
+                                            Some((d.project_id.clone()?, d.dependency_type.clone()))
+                                        })
+                                        .collect(),
+                                },
+                            );
                             UpdateStatus::Available {
                                 source: Source::Modrinth,
                                 latest: l.version_number.clone(),
@@ -427,6 +539,26 @@ mod tests {
             "CF"
         );
     }
+}
+
+/// GET して JSON を受け取る共通処理。
+pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
+    req: reqwest::RequestBuilder,
+) -> anyhow::Result<T> {
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("通信エラー: {e}"))?;
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| anyhow::anyhow!("応答の読み取りエラー: {e}"))?;
+    if !status.is_success() {
+        let snippet: String = text.chars().take(120).collect();
+        anyhow::bail!("HTTP {}: {}", status.as_u16(), snippet);
+    }
+    serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("応答の解析エラー: {e}"))
 }
 
 /// JSON を POST して JSON を受け取る共通処理。HTTP エラーは本文の先頭を含めて Err にする。

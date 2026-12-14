@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    CheckItem, Loader, Source, UpdateStatus, build_client, infer_loader, infer_mc_version,
-    is_release_like, loader_from_cf_name, post_json,
+    CheckItem, Loader, Source, UpdateInfo, UpdateStatus, build_client, get_json, infer_loader,
+    infer_mc_version, is_release_like, loader_from_cf_name, post_json,
 };
 
 pub const DEFAULT_BASE: &str = "https://api.curseforge.com";
@@ -61,6 +61,45 @@ pub struct CfMod {
     pub name: String,
     #[serde(default)]
     pub latest_files_indexes: Vec<FileIndex>,
+    #[serde(default)]
+    pub links: Option<CfLinks>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfLinks {
+    #[serde(default)]
+    pub website_url: Option<String>,
+}
+
+/// `GET /v1/mods/{modId}/files/{fileId}` の `data`。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfFileDetail {
+    #[serde(default)]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub hashes: Vec<CfHash>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CfHash {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub algo: u32,
+}
+
+impl CfFileDetail {
+    /// SHA1 (algo = 1)。
+    pub fn sha1(&self) -> Option<&str> {
+        self.hashes
+            .iter()
+            .find(|h| h.algo == 1)
+            .map(|h| h.value.as_str())
+    }
 }
 
 #[derive(Deserialize)]
@@ -107,6 +146,14 @@ impl CurseForgeClient {
         Ok(all)
     }
 
+    /// `GET /v1/mods/{modId}/files/{fileId}`
+    pub async fn file(&self, mod_id: u64, file_id: u64) -> Result<CfFileDetail> {
+        let url = format!("{}/v1/mods/{mod_id}/files/{file_id}", self.base);
+        let w: Wrapper<CfFileDetail> =
+            get_json(self.http.get(url).header("x-api-key", &self.key)).await?;
+        Ok(w.data)
+    }
+
     /// `POST /v1/mods`
     pub async fn mods(&self, ids: &[u64]) -> Result<Vec<CfMod>> {
         let mut all = Vec::new();
@@ -151,6 +198,7 @@ pub async fn check(
     mc: Option<&str>,
     loader: Option<Loader>,
     out: &mut HashMap<String, UpdateStatus>,
+    infos: &mut HashMap<String, UpdateInfo>,
 ) -> Option<(Option<String>, Option<Loader>)> {
     let fps: Vec<u32> = items.iter().map(|i| i.fingerprint).collect();
     let matches = match cf.fingerprints(&fps).await {
@@ -229,10 +277,24 @@ pub async fn check(
                     .and_then(|cm| pick_latest(cm, mc, loader_final))
                 {
                     None => UpdateStatus::NoTarget(Source::CurseForge),
-                    Some(ix) if ix.file_id > m.file.id => UpdateStatus::Available {
-                        source: Source::CurseForge,
-                        latest: ix.filename.clone(),
-                    },
+                    Some(ix) if ix.file_id > m.file.id => {
+                        infos.insert(
+                            i.sha1.clone(),
+                            UpdateInfo::CurseForge {
+                                mod_id: m.id,
+                                file_id: ix.file_id,
+                                filename: ix.filename.clone(),
+                                website_url: mods
+                                    .get(&m.id)
+                                    .and_then(|cm| cm.links.as_ref())
+                                    .and_then(|l| l.website_url.clone()),
+                            },
+                        );
+                        UpdateStatus::Available {
+                            source: Source::CurseForge,
+                            latest: ix.filename.clone(),
+                        }
+                    }
                     Some(_) => UpdateStatus::UpToDate(Source::CurseForge),
                 },
             },

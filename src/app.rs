@@ -7,8 +7,10 @@ use ratatui::widgets::TableState;
 
 use crate::api::{CheckItem, CheckMsg, UpdateStatus};
 use crate::event::AppEvent;
+use crate::mods::deps;
 use crate::mods::toggle::toggle_entry;
 use crate::mods::{Loader, ModEntry};
+use crate::view::{Filter, SortKey, build_view};
 
 /// App が自分では実行できない処理 (main が実行する)。
 #[derive(Debug)]
@@ -66,8 +68,35 @@ pub struct App {
     pub last_search: Option<String>,
     pub last_forward: bool,
     pub hlsearch: bool,
-    undo: Vec<Vec<PathBuf>>,
-    redo: Vec<Vec<PathBuf>>,
+    /// 表示するエントリの添字 (絞込・並べ替え後)。`cursor` はこの中の位置。
+    pub view: Vec<usize>,
+    pub filter: Filter,
+    pub sort: SortKey,
+    /// y/n の確認待ち。
+    pub confirm: Option<Confirm>,
+    undo: Vec<UndoOp>,
+    redo: Vec<UndoOp>,
+}
+
+/// 確認待ちの操作。
+#[derive(Debug, Clone)]
+pub struct Confirm {
+    pub prompt: String,
+    pub action: ConfirmAction,
+}
+
+#[derive(Debug, Clone)]
+pub enum ConfirmAction {
+    /// 依存されている MOD を含む切り替え (対象のキーと、範囲選択時のカーソル位置)。
+    Toggle {
+        keys: Vec<PathBuf>,
+        cursor: Option<usize>,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum UndoOp {
+    Toggle(Vec<PathBuf>),
 }
 
 /// 有効/無効どちらでも同じになるキー (`.disabled` を除いたパス)。
@@ -114,6 +143,10 @@ impl App {
             last_search: None,
             last_forward: true,
             hlsearch: false,
+            view: Vec::new(),
+            filter: Filter::All,
+            sort: SortKey::Name,
+            confirm: None,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -170,10 +203,10 @@ impl App {
     }
 
     pub fn ruler(&self) -> String {
-        if self.entries.is_empty() {
+        if self.view.is_empty() {
             "0/0".to_string()
         } else {
-            format!("{}/{}", self.cursor + 1, self.entries.len())
+            format!("{}/{}", self.cursor + 1, self.view.len())
         }
     }
 
@@ -218,9 +251,50 @@ impl App {
 
     // ---------- エントリ ----------
 
+    /// カーソル位置のエントリの添字。
+    pub fn current_idx(&self) -> Option<usize> {
+        self.view.get(self.cursor).copied()
+    }
+
+    /// カーソル位置のエントリ。
+    pub fn current_entry(&self) -> Option<&ModEntry> {
+        self.current_idx().map(|i| &self.entries[i])
+    }
+
+    /// 表示中の行のエントリ。
+    pub fn visible_entries(&self) -> Vec<&ModEntry> {
+        self.view.iter().map(|&i| &self.entries[i]).collect()
+    }
+
+    /// 絞込・並べ替えを再計算する。カーソルは同じエントリに追従し、消えたら近くの行に寄せる。
+    pub fn rebuild_view(&mut self) {
+        let key = self.current_entry().map(|e| base_key(&e.path));
+        self.view = build_view(&self.entries, self.filter, self.sort);
+        if let Some(k) = key
+            && let Some(p) = self
+                .view
+                .iter()
+                .position(|&i| base_key(&self.entries[i].path) == k)
+        {
+            self.cursor = p;
+        }
+        self.clamp_cursor();
+        if let Mode::Visual { anchor } = self.mode {
+            self.mode = Mode::Visual {
+                anchor: anchor.min(self.last_index()),
+            };
+        }
+    }
+
+    /// 依存関係を再計算してビューも更新する。
+    pub fn refresh(&mut self) {
+        deps::recompute(&mut self.entries);
+        self.rebuild_view();
+    }
+
     /// 走査結果を反映する (カーソル位置は可能な限り維持)。
     pub fn set_entries(&mut self, entries: Vec<ModEntry>) {
-        let key = self.entries.get(self.cursor).map(|e| base_key(&e.path));
+        let key = self.current_entry().map(|e| base_key(&e.path));
         self.entries = entries;
         if self.offline {
             for e in &mut self.entries {
@@ -229,29 +303,41 @@ impl App {
                 }
             }
         }
+        deps::recompute(&mut self.entries);
+        self.view = build_view(&self.entries, self.filter, self.sort);
         if let Some(k) = key
-            && let Some(i) = self.entries.iter().position(|e| base_key(&e.path) == k)
+            && let Some(p) = self
+                .view
+                .iter()
+                .position(|&i| base_key(&self.entries[i].path) == k)
         {
-            self.cursor = i;
+            self.cursor = p;
         }
         self.clamp_cursor();
         if let Mode::Visual { anchor } = self.mode {
             self.mode = Mode::Visual {
-                anchor: anchor.min(self.entries.len().saturating_sub(1)),
+                anchor: anchor.min(self.last_index()),
             };
         }
     }
 
     fn clamp_cursor(&mut self) {
-        self.cursor = self.cursor.min(self.entries.len().saturating_sub(1));
+        self.cursor = self.cursor.min(self.last_index());
     }
 
     fn last_index(&self) -> usize {
-        self.entries.len().saturating_sub(1)
+        self.view.len().saturating_sub(1)
     }
 
     fn goto(&mut self, idx: usize) {
         self.cursor = idx.min(self.last_index());
+    }
+
+    /// エントリの添字へカーソルを移す (表示されていなければ動かさない)。
+    fn goto_entry(&mut self, entry_idx: usize) {
+        if let Some(p) = self.view.iter().position(|&i| i == entry_idx) {
+            self.cursor = p;
+        }
     }
 
     fn goto_line(&mut self, line: usize) {
@@ -333,6 +419,27 @@ impl App {
                         e.update = st.clone();
                     }
                 }
+                self.rebuild_view();
+            }
+            CheckMsg::Project {
+                sha1,
+                info,
+                client_only,
+            } => {
+                for e in &mut self.entries {
+                    if e.sha1 == sha1 {
+                        e.project = Some(info.clone());
+                        e.client_only |= client_only;
+                    }
+                }
+                self.rebuild_view();
+            }
+            CheckMsg::Update(sha1, info) => {
+                for e in &mut self.entries {
+                    if e.sha1 == sha1 && e.update.is_available() {
+                        e.update_info = Some(info.clone());
+                    }
+                }
             }
             CheckMsg::Done => {}
         }
@@ -353,6 +460,9 @@ impl App {
             self.show_help = false;
             return None;
         }
+        if self.confirm.is_some() {
+            return self.handle_confirm_key(key);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
             if matches!(self.mode, Mode::Command | Mode::Search { .. }) {
@@ -370,6 +480,36 @@ impl App {
             }
             Mode::Normal | Mode::Visual { .. } => self.handle_normal_key(key),
         }
+    }
+
+    fn handle_confirm_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') if !ctrl => {
+                let c = self.confirm.take()?;
+                match c.action {
+                    ConfirmAction::Toggle { keys, .. } => {
+                        let idxs: Vec<usize> = keys
+                            .iter()
+                            .filter_map(|k| {
+                                self.entries.iter().position(|e| &base_key(&e.path) == k)
+                            })
+                            .collect();
+                        self.perform_toggle(&idxs);
+                    }
+                }
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                self.confirm = None;
+                self.set_message("キャンセルしました", false);
+            }
+            KeyCode::Char('c') if ctrl => {
+                self.confirm = None;
+                self.set_message("キャンセルしました", false);
+            }
+            _ => {}
+        }
+        None
     }
 
     fn take_count(&mut self) -> Option<usize> {
@@ -484,7 +624,7 @@ impl App {
                 self.count = None;
                 self.mode = match self.mode {
                     Mode::Visual { .. } => Mode::Normal,
-                    _ if self.entries.is_empty() => Mode::Normal,
+                    _ if self.view.is_empty() => Mode::Normal,
                     _ => Mode::Visual {
                         anchor: self.cursor,
                     },
@@ -513,6 +653,14 @@ impl App {
                 self.mode = Mode::Command;
                 self.input.clear();
             }
+            KeyCode::Char('F') => {
+                self.count = None;
+                self.set_filter(self.filter.next());
+            }
+            KeyCode::Char('s') => {
+                self.count = None;
+                self.set_sort(self.sort.next());
+            }
             KeyCode::Char('r') => {
                 self.count = None;
                 return self.request_reload();
@@ -536,25 +684,82 @@ impl App {
     // ---------- 切り替え / undo / redo ----------
 
     fn toggle_current_or_range(&mut self) {
-        if self.entries.is_empty() {
+        if self.view.is_empty() {
             return;
         }
         let (lo, hi) = self.visual_range().unwrap_or((self.cursor, self.cursor));
         let was_visual = self.visual_range().is_some();
-        let idxs: Vec<usize> = (lo..=hi).collect();
-        let (done, errors) = self.toggle_indices(&idxs);
+        let idxs: Vec<usize> = (lo..=hi).map(|p| self.view[p]).collect();
         if was_visual {
             self.mode = Mode::Normal;
             self.cursor = lo;
         }
+        if let Some(prompt) = self.disable_guard_prompt(&idxs) {
+            let keys = idxs
+                .iter()
+                .map(|&i| base_key(&self.entries[i].path))
+                .collect();
+            self.confirm = Some(Confirm {
+                prompt,
+                action: ConfirmAction::Toggle { keys, cursor: None },
+            });
+            return;
+        }
+        self.perform_toggle(&idxs);
+    }
+
+    /// 無効にする MOD に他の有効な MOD が依存している場合の確認文。
+    fn disable_guard_prompt(&self, idxs: &[usize]) -> Option<String> {
+        let disabling: std::collections::HashSet<usize> = idxs
+            .iter()
+            .copied()
+            .filter(|&i| self.entries[i].enabled)
+            .collect();
+        if disabling.is_empty() {
+            return None;
+        }
+        let deps = deps::dependents_of(&self.entries, &disabling);
+        if deps.is_empty() {
+            return None;
+        }
+        let join = |names: Vec<&str>| {
+            let n = names.len();
+            let mut s = names.iter().take(3).copied().collect::<Vec<_>>().join(", ");
+            if n > 3 {
+                s.push_str(&format!(" 他{}件", n - 3));
+            }
+            s
+        };
+        let dependents = join(
+            deps.iter()
+                .map(|(i, _)| self.entries[*i].name.as_str())
+                .collect(),
+        );
+        let mut causes: Vec<usize> = deps.iter().flat_map(|(_, c)| c.iter().copied()).collect();
+        causes.sort_unstable();
+        causes.dedup();
+        let providers = join(
+            causes
+                .iter()
+                .map(|&i| self.entries[i].name.as_str())
+                .collect(),
+        );
+        Some(format!(
+            "{dependents} が {providers} に依存しています。無効にしますか? (y/n)"
+        ))
+    }
+
+    fn perform_toggle(&mut self, idxs: &[usize]) {
+        let (done, errors) = self.toggle_indices(idxs);
         if !done.is_empty() {
-            self.undo.push(
+            self.undo.push(UndoOp::Toggle(
                 done.iter()
                     .map(|&i| base_key(&self.entries[i].path))
                     .collect(),
-            );
+            ));
             self.redo.clear();
         }
+        self.refresh();
         self.report_toggle(&done, &errors);
     }
 
@@ -604,16 +809,17 @@ impl App {
 
     /// 直前の切り替えグループを元に戻す。実行できたら true。
     pub fn undo(&mut self) -> bool {
-        let Some(group) = self.undo.pop() else {
+        let Some(UndoOp::Toggle(group)) = self.undo.pop() else {
             self.set_message("これ以上戻せません", false);
             return false;
         };
         let (keys, done, errors) = self.apply_group(&group);
+        self.refresh();
         if let Some(&first) = done.first() {
-            self.goto(first);
+            self.goto_entry(first);
         }
         if !keys.is_empty() {
-            self.redo.push(keys);
+            self.redo.push(UndoOp::Toggle(keys));
         }
         if errors.is_empty() {
             self.set_message(format!("{}件を元に戻しました", done.len()), false);
@@ -624,16 +830,17 @@ impl App {
     }
 
     pub fn redo(&mut self) {
-        let Some(group) = self.redo.pop() else {
+        let Some(UndoOp::Toggle(group)) = self.redo.pop() else {
             self.set_message("これ以上やり直せません", false);
             return;
         };
         let (keys, done, errors) = self.apply_group(&group);
+        self.refresh();
         if let Some(&first) = done.first() {
-            self.goto(first);
+            self.goto_entry(first);
         }
         if !keys.is_empty() {
-            self.undo.push(keys);
+            self.undo.push(UndoOp::Toggle(keys));
         }
         if errors.is_empty() {
             self.set_message(format!("{}件をやり直しました", done.len()), false);
@@ -663,7 +870,7 @@ impl App {
 
     /// `from` の次の行から探す。見つかった (行, 折り返したか) を返す。
     fn find(&self, from: usize, forward: bool, pat: &str) -> Option<(usize, bool)> {
-        let n = self.entries.len();
+        let n = self.view.len();
         if n == 0 || pat.is_empty() {
             return None;
         }
@@ -676,7 +883,7 @@ impl App {
                 let raw = from as isize - step as isize;
                 (raw.rem_euclid(n as isize) as usize, raw < 0)
             };
-            if matches_pattern(&self.entries[idx], &pat) {
+            if matches_pattern(&self.entries[self.view[idx]], &pat) {
                 return Some((idx, wrapped));
             }
         }
@@ -791,6 +998,21 @@ impl App {
         None
     }
 
+    pub fn set_filter(&mut self, f: Filter) {
+        self.filter = f;
+        self.rebuild_view();
+        self.set_message(
+            format!("絞込: {} ({}件)", f.label(), self.view.len()),
+            false,
+        );
+    }
+
+    pub fn set_sort(&mut self, k: SortKey) {
+        self.sort = k;
+        self.rebuild_view();
+        self.set_message(format!("並び: {}", k.label()), false);
+    }
+
     pub fn run_command(&mut self, cmd: &str) -> Option<Effect> {
         match cmd {
             "" => {}
@@ -801,6 +1023,23 @@ impl App {
             "e" | "e!" | "reload" | "edit" => return self.request_reload(),
             "h" | "help" => self.show_help = true,
             "noh" | "nohlsearch" => self.hlsearch = false,
+            c if c == "filter" || c.starts_with("filter ") => {
+                match Filter::parse(c["filter".len()..].trim()) {
+                    Some(f) => self.set_filter(f),
+                    None => self.set_message(
+                        "E474: 引数が不正です (all|update|disabled|notfound|deps|client)",
+                        true,
+                    ),
+                }
+            }
+            c if c == "sort" || c.starts_with("sort ") => {
+                match SortKey::parse(c["sort".len()..].trim()) {
+                    Some(k) => self.set_sort(k),
+                    None => {
+                        self.set_message("E474: 引数が不正です (name|status|update|source)", true)
+                    }
+                }
+            }
             _ => {
                 if let Ok(n) = cmd.parse::<usize>() {
                     self.goto_line(n);

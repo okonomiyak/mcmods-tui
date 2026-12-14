@@ -5,3 +5,4 @@ pub mod app;
 pub mod event;
 pub mod mods;
 pub mod ui;
+pub mod view;

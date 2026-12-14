@@ -14,14 +14,31 @@ pub struct JarMeta {
     pub name: Option<String>,
     pub version: Option<String>,
     pub loader: Option<Loader>,
+    /// この jar 自身の MOD ID (Forge 系は複数あり得る)。
+    pub mod_ids: Vec<String>,
+    /// この jar が提供する ID (自身 + provides + 内包 jar の ID)。
+    pub provides: Vec<String>,
+    /// 必須依存の ID (サーバー向けのみ。バージョン範囲は見ない)。
+    pub depends: Vec<String>,
+    /// クライアント専用と宣言されているか。
+    pub client_only: bool,
 }
 
 const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_NESTED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_DEPTH: usize = 3;
 
-fn read_entry(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
+type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
+
+fn read_bytes(zip: &mut Zip, name: &str, limit: u64) -> Option<Vec<u8>> {
     let file = zip.by_name(name).ok()?;
     let mut buf = Vec::new();
-    file.take(MAX_ENTRY_BYTES).read_to_end(&mut buf).ok()?;
+    file.take(limit).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn read_entry(zip: &mut Zip, name: &str) -> Option<String> {
+    let buf = read_bytes(zip, name, MAX_ENTRY_BYTES)?;
     let s = String::from_utf8_lossy(&buf).into_owned();
     Some(s.trim_start_matches('\u{feff}').to_string())
 }
@@ -32,17 +49,47 @@ fn non_empty(s: Option<&str>) -> Option<String> {
 
 /// jar のバイト列を解析する。zip として読めない場合は Err。
 pub fn parse_jar(data: &[u8]) -> Result<JarMeta> {
+    parse_jar_depth(data, 0)
+}
+
+fn parse_jar_depth(data: &[u8], depth: usize) -> Result<JarMeta> {
     let mut zip = ZipArchive::new(Cursor::new(data))?;
-    let mut meta = parse_entries(&mut zip);
+    let (mut meta, mut nested) = parse_entries(&mut zip);
     if let Some(v) = &meta.version
         && v.contains("${")
     {
         meta.version = Some(manifest_version(&mut zip).unwrap_or_else(|| "?".to_string()));
     }
+    if let Some(t) = read_entry(&mut zip, "META-INF/jarjar/metadata.json")
+        && let Ok(v) = serde_json::from_str::<Value>(&t)
+        && let Some(jars) = v["jars"].as_array()
+    {
+        nested.extend(
+            jars.iter()
+                .filter_map(|j| j["path"].as_str().map(String::from)),
+        );
+    }
+    if depth < MAX_DEPTH {
+        for path in nested {
+            if let Some(bytes) = read_bytes(&mut zip, &path, MAX_NESTED_BYTES)
+                && let Ok(sub) = parse_jar_depth(&bytes, depth + 1)
+            {
+                for id in sub.provides {
+                    push_unique(&mut meta.provides, id);
+                }
+            }
+        }
+    }
     Ok(meta)
 }
 
-fn manifest_version(zip: &mut ZipArchive<Cursor<&[u8]>>) -> Option<String> {
+fn push_unique(v: &mut Vec<String>, id: String) {
+    if !id.is_empty() && !v.contains(&id) {
+        v.push(id);
+    }
+}
+
+fn manifest_version(zip: &mut Zip) -> Option<String> {
     let text = read_entry(zip, "META-INF/MANIFEST.MF")?;
     text.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
@@ -54,7 +101,8 @@ fn manifest_version(zip: &mut ZipArchive<Cursor<&[u8]>>) -> Option<String> {
     })
 }
 
-fn parse_entries(zip: &mut ZipArchive<Cursor<&[u8]>>) -> JarMeta {
+/// (メタデータ, 内包 jar のパス一覧)
+fn parse_entries(zip: &mut Zip) -> (JarMeta, Vec<String>) {
     if let Some(m) = read_entry(zip, "fabric.mod.json").and_then(|t| parse_fabric(&t)) {
         return m;
     }
@@ -64,40 +112,106 @@ fn parse_entries(zip: &mut ZipArchive<Cursor<&[u8]>>) -> JarMeta {
     if let Some(m) =
         read_entry(zip, "META-INF/neoforge.mods.toml").and_then(|t| parse_mods_toml(&t, true))
     {
-        return m;
+        return (m, Vec::new());
     }
     if let Some(m) = read_entry(zip, "META-INF/mods.toml").and_then(|t| parse_mods_toml(&t, false))
     {
-        return m;
+        return (m, Vec::new());
     }
     if let Some(m) = read_entry(zip, "mcmod.info").and_then(|t| parse_mcmod_info(&t)) {
-        return m;
+        return (m, Vec::new());
     }
-    JarMeta::default()
+    (JarMeta::default(), Vec::new())
 }
 
-fn parse_fabric(text: &str) -> Option<JarMeta> {
+fn str_or_id(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => non_empty(Some(s)),
+        Value::Object(o) => non_empty(o.get("id").and_then(|x| x.as_str())),
+        _ => None,
+    }
+}
+
+fn parse_fabric(text: &str) -> Option<(JarMeta, Vec<String>)> {
     let v: Value = serde_json::from_str(text).ok()?;
-    Some(JarMeta {
-        name: non_empty(v["name"].as_str()).or_else(|| non_empty(v["id"].as_str())),
-        version: non_empty(v["version"].as_str()),
-        loader: Some(Loader::Fabric),
-    })
+    let id = non_empty(v["id"].as_str());
+    let mut provides: Vec<String> = id.iter().cloned().collect();
+    if let Some(a) = v["provides"].as_array() {
+        for p in a.iter().filter_map(|p| p.as_str()) {
+            push_unique(&mut provides, p.to_string());
+        }
+    }
+    let depends = v["depends"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    let nested = v["jars"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|j| j["file"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((
+        JarMeta {
+            name: non_empty(v["name"].as_str()).or_else(|| id.clone()),
+            version: non_empty(v["version"].as_str()),
+            loader: Some(Loader::Fabric),
+            mod_ids: id.into_iter().collect(),
+            provides,
+            depends,
+            client_only: v["environment"].as_str() == Some("client"),
+        },
+        nested,
+    ))
 }
 
-fn parse_quilt(text: &str) -> Option<JarMeta> {
+fn parse_quilt(text: &str) -> Option<(JarMeta, Vec<String>)> {
     let v: Value = serde_json::from_str(text).ok()?;
     let ql = &v["quilt_loader"];
-    Some(JarMeta {
-        name: non_empty(ql["metadata"]["name"].as_str()).or_else(|| non_empty(ql["id"].as_str())),
-        version: non_empty(ql["version"].as_str()),
-        loader: Some(Loader::Quilt),
-    })
+    let id = non_empty(ql["id"].as_str());
+    let mut provides: Vec<String> = id.iter().cloned().collect();
+    if let Some(a) = ql["provides"].as_array() {
+        for p in a.iter().filter_map(str_or_id) {
+            push_unique(&mut provides, p);
+        }
+    }
+    let depends = ql["depends"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|d| d["optional"].as_bool() != Some(true))
+                .filter_map(str_or_id)
+                .collect()
+        })
+        .unwrap_or_default();
+    let nested = ql["jars"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|j| j.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((
+        JarMeta {
+            name: non_empty(ql["metadata"]["name"].as_str()).or_else(|| id.clone()),
+            version: non_empty(ql["version"].as_str()),
+            loader: Some(Loader::Quilt),
+            mod_ids: id.into_iter().collect(),
+            provides,
+            depends,
+            client_only: v["minecraft"]["environment"].as_str() == Some("client"),
+        },
+        nested,
+    ))
 }
 
 fn parse_mods_toml(text: &str, neoforge_file: bool) -> Option<JarMeta> {
     let v: toml::Value = toml::from_str(text).ok()?;
-    let first = v.get("mods")?.as_array()?.first()?;
+    let mods = v.get("mods")?.as_array()?;
+    let first = mods.first()?;
     let str_of = |k: &str| non_empty(first.get(k).and_then(|x| x.as_str()));
 
     let mut loader = if neoforge_file {
@@ -108,11 +222,55 @@ fn parse_mods_toml(text: &str, neoforge_file: bool) -> Option<JarMeta> {
     if !neoforge_file && depends_on_neoforge(&v) {
         loader = Loader::NeoForge;
     }
+    let mod_ids: Vec<String> = mods
+        .iter()
+        .filter_map(|m| non_empty(m.get("modId").and_then(|x| x.as_str())))
+        .collect();
+    let client_only = match v.get("clientSideOnly") {
+        Some(toml::Value::Boolean(b)) => *b,
+        Some(toml::Value::String(s)) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    };
     Some(JarMeta {
         name: str_of("displayName").or_else(|| str_of("modId")),
         version: str_of("version"),
         loader: Some(loader),
+        provides: mod_ids.clone(),
+        depends: toml_required_deps(&v, neoforge_file),
+        mod_ids,
+        client_only,
     })
+}
+
+/// mods.toml の必須依存 (side = CLIENT は除外)。
+fn toml_required_deps(v: &toml::Value, neoforge_file: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(deps) = v.get("dependencies").and_then(|d| d.as_table()) else {
+        return out;
+    };
+    for list in deps.values() {
+        let Some(arr) = list.as_array() else { continue };
+        for d in arr {
+            let required = match d.get("mandatory").and_then(|m| m.as_bool()) {
+                Some(m) => m,
+                None => match d.get("type").and_then(|t| t.as_str()) {
+                    Some(t) => t.eq_ignore_ascii_case("required"),
+                    None => neoforge_file,
+                },
+            };
+            let client = d
+                .get("side")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("client"));
+            if required
+                && !client
+                && let Some(id) = non_empty(d.get("modId").and_then(|m| m.as_str()))
+            {
+                push_unique(&mut out, id);
+            }
+        }
+    }
+    out
 }
 
 fn depends_on_neoforge(v: &toml::Value) -> bool {
@@ -129,15 +287,24 @@ fn depends_on_neoforge(v: &toml::Value) -> bool {
 
 fn parse_mcmod_info(text: &str) -> Option<JarMeta> {
     let v: Value = serde_json::from_str(text).ok()?;
-    let first = match &v {
-        Value::Array(a) => a.first()?,
-        Value::Object(o) => o.get("modList")?.as_array()?.first()?,
+    let list: &Vec<Value> = match &v {
+        Value::Array(a) => a,
+        Value::Object(o) => o.get("modList")?.as_array()?,
         _ => return None,
     };
+    let first = list.first()?;
+    let mod_ids: Vec<String> = list
+        .iter()
+        .filter_map(|m| non_empty(m["modid"].as_str()))
+        .collect();
     Some(JarMeta {
         name: non_empty(first["name"].as_str()).or_else(|| non_empty(first["modid"].as_str())),
         version: non_empty(first["version"].as_str()),
         loader: Some(Loader::Forge),
+        provides: mod_ids.clone(),
+        mod_ids,
+        depends: Vec::new(),
+        client_only: false,
     })
 }
 

@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table};
 use crate::api::UpdateStatus;
 use crate::app::{App, Mode};
 
-const HINT: &str = "Space:切替 V:範囲 /:検索 u:戻す r:再読込 :h ヘルプ q:終了";
+const HINT: &str = "Space:切替 V:範囲 /:検索 F:絞込 s:並び u:戻す r:再読込 :h ヘルプ q:終了";
 
 pub const HELP_LINES: &[&str] = &[
     "移動",
@@ -24,6 +24,9 @@ pub const HELP_LINES: &[&str] = &[
     "  v / V                範囲選択 (Space/Enter で一括切替、Esc で解除)",
     "  u / Ctrl-r           切替を元に戻す / やり直す",
     "  r                    再読込 (更新チェックも再実行)",
+    "  F                    絞込を切り替え (全て/更新あり/無効/未発見/依存不足/クライアント専用)",
+    "  s                    並び順を切り替え (名前/状態/更新/元)",
+    "  表の記号             C: クライアント専用  ⚠: 必須依存が不足 (選択中は下に詳細)",
     "検索",
     "  / ?                  前方 / 後方へインクリメンタル検索",
     "  n / N                次 / 前の一致へ",
@@ -32,6 +35,8 @@ pub const HELP_LINES: &[&str] = &[
     "  :q :q! :qa :wq :x    終了",
     "  :{数字} / :$         その行 / 最終行へ移動",
     "  :e :e! :reload       再読込",
+    "  :filter all|update|disabled|notfound|deps|client   絞込",
+    "  :sort name|status|update|source                    並び順",
     "  :h :help             このヘルプ",
     "その他",
     "  q / ZZ / ZQ / Ctrl-c 終了",
@@ -50,6 +55,18 @@ fn status_style(st: &UpdateStatus) -> Style {
     }
 }
 
+/// 状態マーカー (C: クライアント専用 / ⚠: 依存不足)。
+fn marker_line(e: &crate::mods::ModEntry) -> Line<'static> {
+    let mut spans = Vec::new();
+    if e.client_only {
+        spans.push(Span::styled("C", Style::new().fg(Color::Cyan)));
+    }
+    if !e.missing_deps.is_empty() {
+        spans.push(Span::styled("⚠", Style::new().fg(Color::Yellow)));
+    }
+    Line::from(spans)
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     let [main, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
@@ -64,6 +81,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::bordered()
         .title_top(Line::from(format!(" mods: {} ", app.dir.display())).left_aligned())
+        .title_top(
+            Line::from(format!(
+                " 絞込:{} 並び:{} ",
+                app.filter.label(),
+                app.sort.label()
+            ))
+            .left_aligned(),
+        )
         .title_top(Line::from(app.target_title()).right_aligned())
         .title_bottom(Line::from(format!(" {} ", app.progress)).left_aligned())
         .title_bottom(Line::from(app.counts_title()).right_aligned());
@@ -74,10 +99,11 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     let visual = app.visual_range();
     let hl = app.search_pattern_active();
     let rows: Vec<Row> = app
-        .entries
+        .view
         .iter()
         .enumerate()
-        .map(|(i, e)| {
+        .map(|(i, &ei)| {
+            let e = &app.entries[ei];
             let dot = if e.enabled {
                 Span::styled("●", Style::new().fg(Color::Green))
             } else {
@@ -99,6 +125,7 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
             };
             let mut row = Row::new(vec![
                 Cell::from(dot),
+                Cell::from(marker_line(e)),
                 Cell::from(Span::styled(e.name.clone(), name_style)),
                 Cell::from(e.version.clone()),
                 Cell::from(Span::styled(e.update.label(), status_style(&e.update))),
@@ -120,12 +147,13 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
-    let header = Row::new(["", "名前", "バージョン", "更新", "元", "ファイル"])
+    let header = Row::new(["", "", "名前", "バージョン", "更新", "元", "ファイル"])
         .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
     let table = Table::new(
         rows,
         [
             Constraint::Length(1),
+            Constraint::Length(2),
             Constraint::Fill(3),
             Constraint::Fill(2),
             Constraint::Length(16),
@@ -139,7 +167,7 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED))
     .highlight_symbol("▶ ");
 
-    app.table.select(if app.entries.is_empty() {
+    app.table.select(if app.view.is_empty() {
         None
     } else {
         Some(app.cursor)
@@ -159,37 +187,51 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     ])
     .areas(area);
 
-    let (text, style, cursor_x): (Line, Style, Option<usize>) = match app.mode {
-        Mode::Command => {
-            let s = format!(":{}", app.input);
-            let w = Line::from(s.clone()).width();
-            (Line::from(s), Style::new(), Some(w))
-        }
-        Mode::Search { forward, .. } => {
-            let s = format!("{}{}", if forward { '/' } else { '?' }, app.input);
-            let w = Line::from(s.clone()).width();
-            (Line::from(s), Style::new(), Some(w))
-        }
-        _ => {
-            if let Some(m) = &app.message {
-                let st = if m.error {
-                    Style::new().fg(Color::Red)
+    let (text, style, cursor_x): (Line, Style, Option<usize>) = if let Some(c) = &app.confirm {
+        (
+            Line::from(c.prompt.clone()),
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            None,
+        )
+    } else {
+        match app.mode {
+            Mode::Command => {
+                let s = format!(":{}", app.input);
+                let w = Line::from(s.clone()).width();
+                (Line::from(s), Style::new(), Some(w))
+            }
+            Mode::Search { forward, .. } => {
+                let s = format!("{}{}", if forward { '/' } else { '?' }, app.input);
+                let w = Line::from(s.clone()).width();
+                (Line::from(s), Style::new(), Some(w))
+            }
+            _ => {
+                if let Some(m) = &app.message {
+                    let st = if m.error {
+                        Style::new().fg(Color::Red)
+                    } else {
+                        Style::new()
+                    };
+                    (Line::from(m.text.clone()), st, None)
+                } else if let Some(UpdateStatus::Error(msg)) =
+                    app.current_entry().map(|e| &e.update)
+                {
+                    (Line::from(msg.clone()), Style::new().fg(Color::Red), None)
+                } else if let Some(e) = app.current_entry().filter(|e| !e.missing_deps.is_empty()) {
+                    (
+                        Line::from(format!("依存不足: {}", e.missing_deps.join(", "))),
+                        Style::new().fg(Color::Yellow),
+                        None,
+                    )
+                } else if matches!(app.mode, Mode::Visual { .. }) {
+                    (
+                        Line::from("-- 範囲選択 --  Space:切替 Esc:解除"),
+                        Style::new().add_modifier(Modifier::BOLD),
+                        None,
+                    )
                 } else {
-                    Style::new()
-                };
-                (Line::from(m.text.clone()), st, None)
-            } else if let Some(UpdateStatus::Error(msg)) =
-                app.entries.get(app.cursor).map(|e| &e.update)
-            {
-                (Line::from(msg.clone()), Style::new().fg(Color::Red), None)
-            } else if matches!(app.mode, Mode::Visual { .. }) {
-                (
-                    Line::from("-- 範囲選択 --  Space:切替 Esc:解除"),
-                    Style::new().add_modifier(Modifier::BOLD),
-                    None,
-                )
-            } else {
-                (Line::from(HINT), Style::new().fg(Color::DarkGray), None)
+                    (Line::from(HINT), Style::new().fg(Color::DarkGray), None)
+                }
             }
         }
     };
@@ -206,7 +248,7 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_help(f: &mut Frame, area: Rect) {
-    let w = 76u16.min(area.width);
+    let w = 86u16.min(area.width);
     let h = (HELP_LINES.len() as u16 + 2).min(area.height);
     let [_, mid, _] = Layout::vertical([
         Constraint::Fill(1),
