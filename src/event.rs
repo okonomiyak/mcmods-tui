@@ -6,6 +6,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::api::CheckMsg;
 use crate::icon::IconOutcome;
 use crate::mods::ModEntry;
+use crate::tabs::logview::LogMsg;
+use crate::tabs::overview::OverviewMsg;
 use crate::update::UpdateMsg;
 
 /// イベントループに流れるイベント。
@@ -30,6 +32,18 @@ pub enum AppEvent {
         generation: u64,
         msg: UpdateMsg,
     },
+    /// 概要タブのデータ (世代番号付き)。
+    Overview {
+        generation: u64,
+        msg: OverviewMsg,
+    },
+    /// ログタブのデータ (世代番号付き)。
+    Log {
+        generation: u64,
+        msg: LogMsg,
+    },
+    /// 定期的な tick (追従・起動状態の確認用)。
+    Tick,
 }
 
 /// 端末入力を読み取って送るスレッドを起動する。

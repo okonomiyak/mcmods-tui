@@ -8,6 +8,7 @@ repository = "https://github.com/okonomiyak/mcsrv-tui"
 
 [dependencies]
 anyhow = "1.0.105"
+flate2 = "1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 hex = "0.4.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
@@ -20,6 +21,9 @@ sha1 = "0.11.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toml = "1.2.3"
 zip = "9.9.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"
