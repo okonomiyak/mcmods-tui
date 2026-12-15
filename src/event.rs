@@ -58,6 +58,8 @@ pub enum AppEvent {
         generation: u64,
         msg: LogMsg,
     },
+    /// サーバータブ (子プロセス・RCON・Java 確認・ログ追従)。
+    Server(crate::tabs::server::ServerMsg),
     /// コンフィグタブ (エディタの終了)。
     Config(crate::tabs::config::ConfigMsg),
     /// 定期的な tick (追従・起動状態の確認用)。

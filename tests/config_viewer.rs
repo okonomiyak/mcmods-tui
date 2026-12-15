@@ -135,7 +135,7 @@ fn viewer_opens_files_focus_and_ctrl_w_keys() {
     sk(&mut sh, "<C-w>w");
     assert_eq!(sh.config.focus, Focus::Viewer);
     sk(&mut sh, "<Tab>");
-    assert_eq!(sh.active_tab(), TabId::Overview);
+    assert_eq!(sh.active_tab(), TabId::Server);
     let s = {
         sk(&mut sh, "7gt");
         render(&mut sh, 120, 25)

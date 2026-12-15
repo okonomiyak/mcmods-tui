@@ -56,7 +56,7 @@ pub struct LogsTab {
     pub started: bool,
 }
 
-fn lstyle(l: Level) -> Style {
+pub(crate) fn lstyle(l: Level) -> Style {
     match l {
         Level::Error | Level::Fatal => Style::new().fg(Color::Red),
         Level::Warn => Style::new().fg(Color::Yellow),

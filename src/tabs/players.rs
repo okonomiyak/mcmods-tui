@@ -65,6 +65,8 @@ pub struct PlayersTab {
     pub online_mode: bool,
     pub whitelist_on: bool,
     pub loaded: bool,
+    /// コマンドで変更したあとのファイルの読み直し時刻。
+    reload_at: Option<std::time::Instant>,
     rows: usize,
 }
 
@@ -95,6 +97,7 @@ impl PlayersTab {
             online_mode: true,
             whitelist_on: false,
             loaded: false,
+            reload_at: None,
             rows: 10,
         }
     }
@@ -128,8 +131,39 @@ impl PlayersTab {
             .map(|e| l.key_of(e))
     }
 
+    /// サーバーが動いていてコマンドを送れるとき、変更はファイルではなくコマンドで行う。
+    fn via_command(&mut self, kind: ListKind, change: &Change, out: &mut Out) {
+        match command_for(kind, change) {
+            Some(cmd) => {
+                out.info(format!("コマンドを送信しました: {cmd}"));
+                out.effects.push(ShellEffect::Send { lines: vec![cmd] });
+                // サーバーがファイルを書き換えるのを少し待ってから読み直す
+                self.reload_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(1500));
+            }
+            None => out.error(
+                "OP の権限レベル / bypass はコマンドでは変更できません。サーバーを停止してから変更してください",
+            ),
+        }
+    }
+
+    /// 定期処理: コマンドで変更したあとの読み直し。
+    pub fn tick(&mut self, out: &mut Out) {
+        if self
+            .reload_at
+            .is_some_and(|t| std::time::Instant::now() >= t)
+        {
+            self.reload_at = None;
+            let dir = out.dir.clone();
+            self.reload(&dir);
+        }
+    }
+
     /// 変更を実行する。起動中 (推定) なら先に確認する。
     fn commit(&mut self, kind: ListKind, change: Change, confirmed: bool, out: &mut Out) {
+        if out.running && out.sender.available() {
+            self.via_command(kind, &change, out);
+            return;
+        }
         if out.running && !confirmed {
             self.confirm = Some(Confirm {
                 prompt: RUNNING_PROMPT.to_string(),
@@ -208,6 +242,12 @@ impl PlayersTab {
 
     /// UUID を決めて追加へ進む (usercache → Mojang API / オフライン UUID)。
     fn resolve(&mut self, add: PendingAdd, out: &mut Out) {
+        if out.running && out.sender.available() {
+            // コマンドならサーバーが UUID を解決する
+            let e = new_entry(add.kind, &add.name, "", &add.reason, 0);
+            self.commit(add.kind, Change::Add(e), false, out);
+            return;
+        }
         if add.kind == ListKind::IpBans {
             let e = new_entry(add.kind, &add.name, "", &add.reason, 0);
             self.commit(add.kind, Change::Add(e), false, out);
@@ -283,6 +323,46 @@ impl PlayersTab {
     }
 }
 
+/// 制御文字 (改行など) を除く: コマンドを複数行に分けて注入されないように。
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// 変更に対応するサーバーコマンド。コマンドで表せない変更は None。
+pub fn command_for(kind: ListKind, change: &Change) -> Option<String> {
+    Some(match (kind, change) {
+        (ListKind::Whitelist, Change::Add(e)) => format!("whitelist add {}", clean(&s(e, "name"))),
+        (ListKind::Whitelist, Change::Remove(k)) => format!("whitelist remove {}", clean(k)),
+        (ListKind::Ops, Change::Add(e)) => format!("op {}", clean(&s(e, "name"))),
+        (ListKind::Ops, Change::Remove(k)) => format!("deop {}", clean(k)),
+        (ListKind::Bans, Change::Add(e)) => {
+            let reason = clean(&s(e, "reason"));
+            let base = format!("ban {}", clean(&s(e, "name")));
+            if reason.is_empty() {
+                base
+            } else {
+                format!("{base} {reason}")
+            }
+        }
+        (ListKind::Bans, Change::Remove(k)) => format!("pardon {}", clean(k)),
+        (ListKind::IpBans, Change::Add(e)) => {
+            let reason = clean(&s(e, "reason"));
+            let base = format!("ban-ip {}", clean(&s(e, "ip")));
+            if reason.is_empty() {
+                base
+            } else {
+                format!("{base} {reason}")
+            }
+        }
+        (ListKind::IpBans, Change::Remove(k)) => format!("pardon-ip {}", clean(k)),
+        (_, Change::SetLevel(..) | Change::ToggleBypass(_)) => return None,
+    })
+}
+
 fn s(e: &crate::server::players::Entry, k: &str) -> String {
     match e.get(k) {
         Some(Value::String(x)) => x.clone(),
@@ -356,7 +436,7 @@ impl Pane for PlayersTab {
                 if !was_d {
                     self.pending_d = true;
                 } else if let Some(name) = self.cur_key() {
-                    let prompt = if out.running {
+                    let prompt = if out.running && !out.sender.available() {
                         RUNNING_PROMPT.to_string()
                     } else {
                         format!(
@@ -439,6 +519,8 @@ impl Pane for PlayersTab {
             "  dd                   削除 (確認あり)",
             "  r                    ファイルを読み直す",
             "  書き込みごとに元のファイルを <ファイル>.bak へ退避 (初回のみ)。起動中 (推定) は確認します",
+            "  起動中でコマンドを送れるとき (サーバータブの送信先が 標準入力 / RCON) は、ファイルではなくコマンドで変更:",
+            "    whitelist add/remove, op/deop, ban, pardon, ban-ip, pardon-ip (権限レベル / bypass は停止中のみ)",
         ]
     }
 

@@ -157,7 +157,13 @@ async fn run(
             }
         });
     }
-    let mut tasks = Tasks::default();
+    let emit: mcsrv_tui::server::proc::Emit = {
+        let tx = tx.clone();
+        std::sync::Arc::new(move |m| {
+            let _ = tx.send(AppEvent::Server(m));
+        })
+    };
+    let mut tasks = Tasks::new(emit);
     for e in shell.start() {
         tasks.run(e, shell, &cfg, &tx);
     }
@@ -188,6 +194,27 @@ async fn run(
         }
     }
     shell.worlds.cancel_running();
+    // バックアップのために自動保存を止めたままなら、必ず戻す
+    if shell.worlds.saves_paused() {
+        if tasks.procs.alive() {
+            let _ = tasks.procs.write(&["save-on".to_string()]);
+        } else if let Some((port, pw)) = mcsrv_tui::server::rcon::settings(&shell.dir) {
+            let _ = mcsrv_tui::server::rcon::run_commands(
+                port,
+                &pw.0,
+                &["save-on".to_string()],
+                std::time::Duration::from_secs(5),
+            );
+        }
+    }
+    // このTUIが起動したサーバーが残っていたら、止めてから終わる (孤児プロセスを残さない)
+    tasks.procs.shutdown(&mut |left| {
+        shell.set_message(
+            format!("サーバーの停止を待っています… (あと {left} 秒)"),
+            false,
+        );
+        let _ = terminal.draw(|f| ui::draw_shell(f, shell));
+    });
     for t in [&mut tasks.mods, &mut tasks.plugins] {
         if let Some(t) = t.icon.take() {
             t.abort();
@@ -249,10 +276,11 @@ struct ListTasks {
     icon: Option<JoinHandle<()>>,
 }
 
-#[derive(Default)]
 struct Tasks {
     mods: ListTasks,
     plugins: ListTasks,
+    procs: mcsrv_tui::server::proc::ProcManager,
+    emit: mcsrv_tui::server::proc::Emit,
 }
 
 impl ListTasks {
@@ -304,6 +332,15 @@ impl ListTasks {
 }
 
 impl Tasks {
+    fn new(emit: mcsrv_tui::server::proc::Emit) -> Self {
+        Self {
+            mods: ListTasks::default(),
+            plugins: ListTasks::default(),
+            procs: Default::default(),
+            emit,
+        }
+    }
+
     fn run(
         &mut self,
         effect: ShellEffect,
@@ -311,6 +348,9 @@ impl Tasks {
         cfg: &Cfgs,
         tx: &UnboundedSender<AppEvent>,
     ) {
+        let Some(effect) = self.procs.run_effect(effect, &self.emit) else {
+            return;
+        };
         match effect {
             ShellEffect::Mods(e) => self.mods.run(false, e, &shell.mods, &cfg.mods, tx),
             ShellEffect::Plugins(e) => self.plugins.run(true, e, &shell.plugins, &cfg.plugins, tx),
@@ -416,6 +456,15 @@ impl Tasks {
             }
             // 端末の退避が必要なので run() 側で処理する
             ShellEffect::RunEditor { .. } => {}
+            // サーバー関連は ProcManager が処理済み
+            ShellEffect::ServerStart { .. }
+            | ShellEffect::ServerWrite { .. }
+            | ShellEffect::ServerKill
+            | ShellEffect::RconSend { .. }
+            | ShellEffect::Send { .. }
+            | ShellEffect::JavaCheck { .. }
+            | ShellEffect::TailLoad { .. }
+            | ShellEffect::TailPoll { .. } => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {

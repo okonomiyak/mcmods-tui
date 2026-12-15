@@ -4,6 +4,7 @@ pub mod config;
 pub mod logview;
 pub mod overview;
 pub mod players;
+pub mod server;
 pub mod settings;
 pub mod worlds;
 
@@ -26,6 +27,7 @@ pub enum TabId {
     Worlds,
     Players,
     Config,
+    Server,
 }
 
 impl TabId {
@@ -39,6 +41,7 @@ impl TabId {
             TabId::Worlds => "ワールド",
             TabId::Players => "プレイヤー",
             TabId::Config => "コンフィグ",
+            TabId::Server => "サーバー",
         }
     }
 }
@@ -82,6 +85,30 @@ pub enum ShellEffect {
     },
     /// Mojang API でプレイヤー名から UUID を引く。
     LookupPlayer { op: u64, name: String, base: String },
+    /// サーバーを起動する (子プロセス。`run` は起動ごとの番号)。
+    ServerStart {
+        run: u64,
+        launch: Box<crate::server::launch::Launch>,
+    },
+    /// 子プロセスの標準入力へ 1 行ずつ送る。
+    ServerWrite { lines: Vec<String> },
+    /// 子プロセスを (プロセスグループごと) 強制終了する。
+    ServerKill,
+    /// RCON でコマンドを順に実行する。
+    RconSend {
+        op: u64,
+        port: u16,
+        password: crate::server::rcon::Secret,
+        lines: Vec<String>,
+    },
+    /// コマンドの送信 (送信先は Shell が決めて ServerWrite / RconSend に置き換える)。
+    Send { lines: Vec<String> },
+    /// `<java> -version` を実行する。
+    JavaCheck { java: String },
+    /// 起動中サーバーの latest.log の読み込み (コンソールの表示用)。
+    TailLoad { generation: u64, path: PathBuf },
+    /// 同じく追記の確認。
+    TailPoll { generation: u64, state: FollowState },
     /// 外部エディタでファイルを開く (端末の退避・復帰は main が行う)。
     RunEditor { path: PathBuf },
     /// ログの読み込み。
@@ -98,6 +125,25 @@ pub struct Out {
     pub running: bool,
     pub effects: Vec<ShellEffect>,
     pub message: Option<(String, bool)>,
+    /// コマンドの送信先。
+    pub sender: Sender,
+}
+
+/// サーバーへコマンドを送る手段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sender {
+    #[default]
+    None,
+    /// このTUIが起動した子プロセスの標準入力。
+    Child,
+    /// RCON。
+    Rcon,
+}
+
+impl Sender {
+    pub fn available(self) -> bool {
+        self != Sender::None
+    }
 }
 
 impl Out {
@@ -107,6 +153,7 @@ impl Out {
             running,
             effects: Vec::new(),
             message: None,
+            sender: Sender::None,
         }
     }
     pub fn info(&mut self, s: impl Into<String>) {
@@ -120,6 +167,11 @@ impl Out {
 /// 描画時に各タブへ渡す共通情報。
 #[derive(Debug, Clone)]
 pub struct DrawCtx {
+    /// このTUIが起動したサーバー: (PID, 稼働秒)。
+    pub server_ours: Option<(u32, u64)>,
+    /// Java の確認結果の表示 (確認前は None)。
+    pub java_text: Option<String>,
+    pub java_warning: Option<String>,
     /// (総数, 有効, 無効, 更新あり)
     pub mod_counts: (usize, usize, usize, usize),
     pub mods_missing: bool,

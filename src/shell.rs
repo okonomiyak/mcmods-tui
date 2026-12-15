@@ -14,9 +14,10 @@ use crate::tabs::config::ConfigTab;
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
 use crate::tabs::players::PlayersTab;
+use crate::tabs::server::{QUIT_PROMPT, ServerMsg, ServerTab};
 use crate::tabs::settings::{E37, SettingsTab};
 use crate::tabs::worlds::WorldsTab;
-use crate::tabs::{DrawCtx, Out, Pane, ShellEffect, TabId};
+use crate::tabs::{DrawCtx, Out, Pane, Sender, ShellEffect, TabId};
 
 /// 非 MOD タブのコマンドライン入力。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,7 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     v.push(TabId::Worlds);
     v.push(TabId::Players);
     v.push(TabId::Config);
+    v.push(TabId::Server);
     v
 }
 
@@ -84,6 +86,12 @@ pub struct Shell {
     pub worlds: WorldsTab,
     pub players: PlayersTab,
     pub config: ConfigTab,
+    /// サーバータブ (起動・停止・コンソール)。
+    pub srv: ServerTab,
+    /// 終了の確認 (サーバー起動中)。
+    pub quit_confirm: bool,
+    /// 停止が終わったら終了する。
+    pub quit_after_stop: bool,
     pub server: ServerInfo,
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
@@ -144,6 +152,9 @@ impl Shell {
             worlds: WorldsTab::new(),
             players: PlayersTab::new(),
             config: ConfigTab::new(),
+            srv: ServerTab::new(),
+            quit_confirm: false,
+            quit_after_stop: false,
             server,
             should_quit: false,
             help: false,
@@ -163,12 +174,53 @@ impl Shell {
         self.tabs[self.active]
     }
 
+    /// 起動中か。自分の子プロセスがあれば確実、無ければ推定。
     pub fn running(&self) -> bool {
-        self.overview.running()
+        self.srv.alive() || self.overview.running()
+    }
+
+    /// コマンドの送り先: 自分の子 (標準入力) > RCON (別プロセスで起動中) > なし。
+    pub fn sender(&self) -> Sender {
+        if self.srv.ours().is_some() {
+            Sender::Child
+        } else if !self.srv.alive()
+            && self.overview.running()
+            && crate::server::rcon::settings(&self.dir).is_some()
+        {
+            Sender::Rcon
+        } else {
+            Sender::None
+        }
     }
 
     fn out(&self) -> Out {
-        Out::new(self.dir.clone(), self.running())
+        let mut o = Out::new(self.dir.clone(), self.running());
+        o.sender = self.sender();
+        o
+    }
+
+    /// `Send` を送り先に応じた副作用へ置き換える。
+    fn route(&mut self, effects: Vec<ShellEffect>) -> Vec<ShellEffect> {
+        let mut v = Vec::with_capacity(effects.len());
+        for e in effects {
+            match e {
+                ShellEffect::Send { lines } => match self.sender() {
+                    Sender::Child => v.push(ShellEffect::ServerWrite { lines }),
+                    Sender::Rcon => match crate::server::rcon::settings(&self.dir) {
+                        Some((port, password)) => v.push(ShellEffect::RconSend {
+                            op: 0,
+                            port,
+                            password,
+                            lines,
+                        }),
+                        None => self.set_message(crate::tabs::server::NO_SENDER, true),
+                    },
+                    Sender::None => self.set_message(crate::tabs::server::NO_SENDER, true),
+                },
+                e => v.push(e),
+            }
+        }
+        v
     }
 
     /// 起動直後に実行する副作用。
@@ -185,12 +237,19 @@ impl Shell {
                 generation: self.overview.generation,
                 dir: self.dir.clone(),
             });
+            let mut out = self.out();
+            let (dir, info) = (self.dir.clone(), self.server.clone());
+            self.srv.startup(&dir, &info, &mut out);
+            v.extend(self.apply_out(out));
         }
         v
     }
 
     pub fn draw_ctx(&self) -> DrawCtx {
         DrawCtx {
+            server_ours: self.srv.ours(),
+            java_text: self.srv.java_text(),
+            java_warning: self.srv.java_warning(),
             mod_counts: self.mods.counts(),
             mods_missing: self.mods_missing,
             mods_loaded: !self.mods.progress.starts_with("読み込み中"),
@@ -212,6 +271,7 @@ impl Shell {
             TabId::Worlds => Some(&mut self.worlds),
             TabId::Players => Some(&mut self.players),
             TabId::Config => Some(&mut self.config),
+            TabId::Server => Some(&mut self.srv),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -224,6 +284,7 @@ impl Shell {
             TabId::Worlds => Some(&self.worlds),
             TabId::Players => Some(&self.players),
             TabId::Config => Some(&self.config),
+            TabId::Server => Some(&self.srv),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -263,7 +324,7 @@ impl Shell {
         if let Some((t, e)) = out.message {
             self.set_message(t, e);
         }
-        out.effects
+        self.route(out.effects)
     }
 
     // ---------- タブ切り替え ----------
@@ -361,9 +422,38 @@ impl Shell {
     fn try_quit(&mut self) {
         if self.settings_dirty() {
             self.set_message(E37, true);
+        } else if self.srv.alive() {
+            if self.srv.stopping() {
+                self.set_message(
+                    "サーバーの停止を待っています (サーバータブの :kill で強制終了できます)",
+                    false,
+                );
+            } else {
+                self.quit_confirm = true;
+                self.set_message(QUIT_PROMPT, false);
+            }
         } else {
             self.should_quit = true;
         }
+    }
+
+    /// 終了確認への回答。
+    fn quit_confirm_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        self.quit_confirm = false;
+        if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
+            self.set_message("キャンセルしました", false);
+            return Vec::new();
+        }
+        let mut out = self.out();
+        self.srv.cancel_restart();
+        if self.srv.alive() {
+            if self.srv.begin_stop(&mut out) {
+                self.quit_after_stop = true;
+            }
+        } else {
+            self.should_quit = true;
+        }
+        self.apply_out(out)
     }
 
     /// 終了系・タブ系のコマンド。扱ったら Some。
@@ -426,6 +516,7 @@ impl Shell {
                 self.worlds.apply(generation, msg, &mut out);
                 self.apply_out(out)
             }
+            AppEvent::Server(msg) => self.server_event(msg),
             AppEvent::Config(msg) => {
                 let mut out = self.out();
                 self.config.apply(msg, &mut out);
@@ -451,12 +542,50 @@ impl Shell {
         }
     }
 
+    fn server_event(&mut self, msg: ServerMsg) -> Vec<ShellEffect> {
+        let exited = matches!(msg, ServerMsg::Exited { run, .. } if run == self.srv.run);
+        let mut out = self.out();
+        // 保存の完了待ち (ワールドのバックアップ) へ、出力と RCON の応答を渡す
+        match &msg {
+            ServerMsg::Line { run, text } if *run == self.srv.run => {
+                self.worlds.on_console(text, &mut out);
+            }
+            ServerMsg::Rcon {
+                result: Ok(list), ..
+            } => {
+                for (_, reply) in list {
+                    for l in reply.lines() {
+                        self.worlds.on_console(l, &mut out);
+                    }
+                }
+            }
+            ServerMsg::Rcon { result: Err(_), .. } | ServerMsg::Notice { .. } => {
+                self.worlds.on_command_failed(&mut out);
+            }
+            _ => {}
+        }
+        self.srv.apply(msg, &mut out);
+        if exited {
+            // 自分の子が終わった: 古い起動状態の推定を捨てて確認し直す
+            self.overview.reset_status();
+            self.overview.probe(&mut out);
+            if self.quit_after_stop && !self.srv.alive() {
+                self.should_quit = true;
+            }
+        }
+        self.apply_out(out)
+    }
+
     fn on_tick(&mut self) -> Vec<ShellEffect> {
         self.tick += 1;
         if !self.multi_tab() {
             return Vec::new();
         }
         let mut out = self.out();
+        let active = self.active_tab() == TabId::Server;
+        self.srv.tick(&mut out, active);
+        self.worlds.tick(&mut out);
+        self.players.tick(&mut out);
         if self.active_tab() == TabId::Logs {
             self.logs.tick(&mut out);
         }
@@ -483,6 +612,9 @@ impl Shell {
     // ---------- キー ----------
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        if self.quit_confirm {
+            return self.quit_confirm_key(key);
+        }
         let id = self.active_tab();
         if self.is_list_tab(id) {
             self.list_key(id, key)
@@ -567,14 +699,9 @@ impl Shell {
                 effects.push(Self::wrap_effect(id, e));
             }
         }
-        let dirty = self.multi_tab() && self.settings.is_dirty();
-        let app = self.list_app(id);
-        if dirty && app.should_quit {
-            app.should_quit = false;
-            app.set_message(E37, true);
-        }
-        if app.should_quit {
-            self.should_quit = true;
+        if self.list_app(id).should_quit {
+            self.list_app(id).should_quit = false;
+            self.try_quit();
         }
         effects
     }

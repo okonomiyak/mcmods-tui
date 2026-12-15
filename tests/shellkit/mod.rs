@@ -28,6 +28,55 @@ pub fn set_editor(cmd: &str) {
     EDITOR.with(|c| *c.borrow_mut() = cmd.to_string());
 }
 
+thread_local! {
+    static PROCS: std::cell::RefCell<mcsrv_tui::server::proc::ProcManager> =
+        std::cell::RefCell::new(Default::default());
+    static CHAN: (
+        mcsrv_tui::server::proc::Emit,
+        std::sync::mpsc::Receiver<mcsrv_tui::tabs::server::ServerMsg>,
+    ) = {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let emit: mcsrv_tui::server::proc::Emit = std::sync::Arc::new(move |m| {
+            let _ = tx.lock().unwrap().send(m);
+        });
+        (emit, rx)
+    };
+}
+
+/// The PID of the server child started from this test thread (if alive).
+pub fn child_pid() -> Option<u32> {
+    PROCS.with(|p| p.borrow().pid())
+}
+
+pub fn kill_child() {
+    PROCS.with(|p| p.borrow_mut().kill());
+}
+
+/// Handle server events (child output, exits, RCON replies) until `cond` holds or `ms` pass.
+/// Ticks the shell every ~100 ms like the 500 ms timer would.
+pub fn pump(sh: &mut Shell, ms: u64, cond: impl Fn(&Shell) -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    let mut last_tick = std::time::Instant::now();
+    loop {
+        if cond(sh) {
+            return true;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        let m = CHAN.with(|(_, rx)| rx.recv_timeout(std::time::Duration::from_millis(20)).ok());
+        if let Some(m) = m {
+            let eff = sh.handle_event(AppEvent::Server(m));
+            run_effects(sh, eff);
+        }
+        if last_tick.elapsed() > std::time::Duration::from_millis(100) {
+            last_tick = std::time::Instant::now();
+            tick(sh);
+        }
+    }
+}
+
 pub fn server_shell(dir: &Path) -> Shell {
     let mut sh = Shell::new(
         dir.to_path_buf(),
@@ -61,7 +110,19 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
     while let Some(e) = queue.pop() {
         guard += 1;
         assert!(guard < 1000, "effect loop");
+        let emit = CHAN.with(|(e, _)| e.clone());
+        let Some(e) = PROCS.with(|p| p.borrow_mut().run_effect(e, &emit)) else {
+            continue;
+        };
         let ev = match e {
+            ShellEffect::ServerStart { .. }
+            | ShellEffect::ServerWrite { .. }
+            | ShellEffect::ServerKill
+            | ShellEffect::RconSend { .. }
+            | ShellEffect::Send { .. }
+            | ShellEffect::JavaCheck { .. }
+            | ShellEffect::TailLoad { .. }
+            | ShellEffect::TailPoll { .. } => None,
             ShellEffect::Mods(Effect::Reload) => {
                 let result = scan_dir(&sh.mods.dir).map_err(|e| format!("{e:#}"));
                 Some(AppEvent::Scanned {
@@ -302,4 +363,140 @@ pub fn fake_server() -> tempfile::TempDir {
     write(d.path(), "eula.txt", "#EULA\neula=false\n");
     mkdir(d.path(), "mods");
     d
+}
+
+// ---- RCON mock and an "externally running" server (used by the v6 tests) ----
+
+use mcsrv_tui::server::rcon::{encode, read_packet};
+use std::io::Write as _;
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+pub type Script = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
+pub struct Mock {
+    pub port: u16,
+    pub cmds: Arc<Mutex<Vec<String>>>,
+}
+
+/// A mock RCON server: `password` is checked, `script` maps a command to its response packets.
+pub fn mock(password: &'static str, script: Script) -> Mock {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let cmds = Arc::new(Mutex::new(Vec::new()));
+    let log = cmds.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { break };
+            let (script, log) = (script.clone(), log.clone());
+            std::thread::spawn(move || {
+                while let Ok(p) = read_packet(&mut s) {
+                    let out = match p.kind {
+                        3 if p.body == password => encode(p.id, 2, ""),
+                        3 => encode(-1, 2, ""),
+                        2 => {
+                            log.lock().unwrap().push(p.body.clone());
+                            script(&p.body)
+                                .iter()
+                                .flat_map(|b| encode(p.id, 0, b))
+                                .collect()
+                        }
+                        k => encode(p.id, 0, &format!("Unknown request {k:x}")),
+                    };
+                    if s.write_all(&out).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    Mock { port, cmds }
+}
+
+pub fn echo() -> Script {
+    Arc::new(|c| vec![format!("ok: {c}")])
+}
+
+/// An "externally running" server: the port answers (a listener we hold) and latest.log exists.
+pub fn external(rcon_port: Option<u16>) -> (tempfile::TempDir, TcpListener) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let mut props = format!(
+        "online-mode=false\nserver-port={}\n",
+        l.local_addr().unwrap().port()
+    );
+    if let Some(p) = rcon_port {
+        props.push_str(&format!(
+            "enable-rcon=true\nrcon.port={p}\nrcon.password=pw-secret-123\n"
+        ));
+    }
+    write(d.path(), "server.properties", &props);
+    mkdir(d.path(), "mods");
+    write(
+        d.path(),
+        "logs/latest.log",
+        "[12:00:00] [Server thread/INFO]: Done (3.2s)!\n[12:00:01] [Server thread/WARN]: hello warn\n",
+    );
+    (d, l)
+}
+
+// ---- fake server scripts ----
+
+#[cfg(unix)]
+pub fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+/// A server dir whose start_command is the fake script. Returns (server dir, scripts dir).
+#[cfg(unix)]
+pub fn fake(body: &str, extra: &str) -> (tempfile::TempDir, tempfile::TempDir) {
+    let tools = tempfile::tempdir().unwrap();
+    let s = script(tools.path(), "fake.sh", body);
+    let d = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    write(
+        d.path(),
+        "server.properties",
+        &format!("server-port={port}\n"),
+    );
+    write(d.path(), "eula.txt", "eula=true\n");
+    mkdir(d.path(), "mods");
+    write(
+        d.path(),
+        "mcsrv-tui.toml",
+        &format!("start_command = [\"{s}\"]\n{extra}"),
+    );
+    (d, tools)
+}
+
+#[cfg(target_os = "linux")]
+pub fn gone(pid: u32) -> bool {
+    // a zombie that nobody reaped counts as gone
+    for _ in 0..100 {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => return true,
+            Ok(s) if s.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')) => return true,
+            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+    false
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn gone(pid: u32) -> bool {
+    for _ in 0..100 {
+        if !mcsrv_tui::server::proc::pid_exists(pid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
 }
