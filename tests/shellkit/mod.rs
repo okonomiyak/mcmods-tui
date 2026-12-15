@@ -33,7 +33,13 @@ pub fn server_shell(dir: &Path) -> Shell {
 }
 
 pub fn shell_with_mode(dir: &Path, mode: DirMode) -> Shell {
-    let mut sh = Shell::new(dir.to_path_buf(), mode, None, None, Options { offline: true });
+    let mut sh = Shell::new(
+        dir.to_path_buf(),
+        mode,
+        None,
+        None,
+        Options { offline: true },
+    );
     let eff = sh.start();
     run_effects(&mut sh, eff);
     sh
@@ -154,9 +160,16 @@ pub fn tick(sh: &mut Shell) {
 
 pub fn msg(sh: &Shell) -> String {
     if sh.active_tab() == TabId::Mods {
-        sh.mods.message.as_ref().map(|m| m.text.clone()).unwrap_or_default()
+        sh.mods
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default()
     } else {
-        sh.message.as_ref().map(|m| m.text.clone()).unwrap_or_default()
+        sh.message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default()
     }
 }
 

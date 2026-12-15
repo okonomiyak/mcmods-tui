@@ -29,7 +29,12 @@ fn classify_server_markers() {
         mkdir(t.path(), dir);
         assert_eq!(classify(t.path()), DirMode::Server, "{dir}");
     }
-    for jar in ["server.jar", "paper-1.20.4-496.jar", "fabric-server-launch.jar", "forge-1.12.2-14.23.5.2860.jar"] {
+    for jar in [
+        "server.jar",
+        "paper-1.20.4-496.jar",
+        "fabric-server-launch.jar",
+        "forge-1.12.2-14.23.5.2860.jar",
+    ] {
         let t = d();
         write(t.path(), jar, "x");
         assert_eq!(classify(t.path()), DirMode::Server, "{jar}");
@@ -52,7 +57,11 @@ fn classify_legacy_mods_folder() {
 #[test]
 fn legacy_mode_has_a_single_mods_tab_and_no_tab_keys() {
     let t = d();
-    write(t.path(), "a.jar", &String::from_utf8_lossy(&build_jar(&[("x", "y")])));
+    write(
+        t.path(),
+        "a.jar",
+        &String::from_utf8_lossy(&build_jar(&[("x", "y")])),
+    );
     let mut sh = shell_with_mode(t.path(), DirMode::ModsOnly);
     assert!(!sh.multi_tab());
     assert_eq!(sh.tabs.len(), 1);
@@ -79,7 +88,11 @@ fn detect_fabric() {
 #[test]
 fn detect_fabric_from_server_dir_and_properties() {
     let t = d();
-    write(t.path(), "fabric-server-launcher.properties", "serverJar=server.jar\n");
+    write(
+        t.path(),
+        "fabric-server-launcher.properties",
+        "serverJar=server.jar\n",
+    );
     mkdir(t.path(), ".fabric/server/1.19.4-loader.0.14.21-1.19.4");
     let i = detect(t.path());
     assert_eq!(i.kind, ServerKind::Fabric);
@@ -124,7 +137,10 @@ fn detect_forge() {
     assert_eq!(i.mc_version.as_deref(), Some("1.20.1"));
     assert_eq!(i.loader_version.as_deref(), Some("47.2.0"));
     // the newest version wins numerically
-    mkdir(t.path(), "libraries/net/minecraftforge/forge/1.20.1-47.10.0");
+    mkdir(
+        t.path(),
+        "libraries/net/minecraftforge/forge/1.20.1-47.10.0",
+    );
     assert_eq!(detect(t.path()).loader_version.as_deref(), Some("47.10.0"));
 }
 
@@ -148,7 +164,10 @@ fn detect_neoforge_and_mc_mapping() {
     assert_eq!(i.loader_version.as_deref(), Some("20.4.237"));
     assert_eq!(neoforge_mc_version("21.1.5").as_deref(), Some("1.21.1"));
     assert_eq!(neoforge_mc_version("21.0.1").as_deref(), Some("1.21"));
-    assert_eq!(neoforge_mc_version("21.4.100-beta").as_deref(), Some("1.21.4"));
+    assert_eq!(
+        neoforge_mc_version("21.4.100-beta").as_deref(),
+        Some("1.21.4")
+    );
     assert_eq!(neoforge_mc_version("19.2.0"), None);
     assert_eq!(neoforge_mc_version("abc"), None);
 }
@@ -241,9 +260,17 @@ fn detected_version_feeds_mod_tab_but_cli_wins() {
 fn level_name_and_port_from_properties() {
     let t = d();
     assert_eq!(read_props_basics(t.path()), ("world".to_string(), 25565));
-    write(t.path(), "server.properties", "level-name=myworld\nserver-port=30000\n");
+    write(
+        t.path(),
+        "server.properties",
+        "level-name=myworld\nserver-port=30000\n",
+    );
     assert_eq!(read_props_basics(t.path()), ("myworld".to_string(), 30000));
-    write(t.path(), "server.properties", "level-name=\nserver-port=abc\n");
+    write(
+        t.path(),
+        "server.properties",
+        "level-name=\nserver-port=abc\n",
+    );
     assert_eq!(read_props_basics(t.path()), ("world".to_string(), 25565));
 }
 
@@ -300,7 +327,10 @@ fn accept_eula_preserves_other_lines() {
 fn accept_eula_creates_or_appends() {
     let t = d();
     accept_eula(t.path()).unwrap();
-    assert_eq!(std::fs::read_to_string(t.path().join("eula.txt")).unwrap(), "eula=true\n");
+    assert_eq!(
+        std::fs::read_to_string(t.path().join("eula.txt")).unwrap(),
+        "eula=true\n"
+    );
     write(t.path(), "eula.txt", "#only comment");
     accept_eula(t.path()).unwrap();
     assert_eq!(
@@ -343,12 +373,19 @@ fn latest_crash_report_is_the_newest() {
 fn overview_tab_shows_data_after_effects_run() {
     let t = fake_server();
     write(t.path(), "world/level.dat", &"a".repeat(2048));
-    write(t.path(), "crash-reports/crash-2024-01-01_00.00.00-server.txt", "x");
+    write(
+        t.path(),
+        "crash-reports/crash-2024-01-01_00.00.00-server.txt",
+        "x",
+    );
     let mut sh = server_shell(t.path());
     let screen = render(&mut sh, 100, 40);
     assert!(screen.contains("未同意"), "{screen}");
     assert!(screen.contains("2.0 KB"), "{screen}");
-    assert!(screen.contains("crash-2024-01-01_00.00.00-server.txt"), "{screen}");
+    assert!(
+        screen.contains("crash-2024-01-01_00.00.00-server.txt"),
+        "{screen}"
+    );
     assert!(screen.contains("mods"), "{screen}");
     assert!(screen.contains("推定"), "{screen}");
     assert!(screen.contains("不明"), "unknown server type: {screen}");
@@ -430,7 +467,10 @@ fn eula_command_creates_missing_file() {
     mkdir(t.path(), "mods");
     let mut sh = server_shell(t.path());
     sk(&mut sh, ":eula<CR>y");
-    assert_eq!(std::fs::read_to_string(t.path().join("eula.txt")).unwrap(), "eula=true\n");
+    assert_eq!(
+        std::fs::read_to_string(t.path().join("eula.txt")).unwrap(),
+        "eula=true\n"
+    );
 }
 
 // ---------- running status ----------
@@ -496,7 +536,11 @@ fn locked_session_lock_means_running() {
     assert!(st.running());
     let _ = child.kill();
     let _ = child.wait();
-    assert_eq!(lock_held(&path), Some(false), "free again after the holder exits");
+    assert_eq!(
+        lock_held(&path),
+        Some(false),
+        "free again after the holder exits"
+    );
 }
 
 #[test]
@@ -504,7 +548,11 @@ fn overview_marks_running_when_port_is_open() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let t = d();
-    write(t.path(), "server.properties", &format!("server-port={port}\n"));
+    write(
+        t.path(),
+        "server.properties",
+        &format!("server-port={port}\n"),
+    );
     let mut sh = server_shell(t.path());
     assert!(sh.running());
     assert!(render(&mut sh, 120, 40).contains("起動中"));
