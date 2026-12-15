@@ -49,6 +49,12 @@ struct Cli {
     /// --export の出力先 (省略時は標準出力)
     #[arg(long, requires = "export")]
     output: Option<PathBuf>,
+    /// Lua 設定ファイル (省略時は $XDG_CONFIG_HOME/mcsrv-tui/init.lua。サーバーのフォルダからは読みません)
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// キーマップのコンテキストとアクションの一覧を表示して終了する
+    #[arg(long)]
+    list_actions: bool,
 }
 
 /// プラグイン一覧宛てのイベントは包んで送る。
@@ -73,6 +79,10 @@ fn spawn_scan(dir: PathBuf, generation: u64, plugin: bool, tx: UnboundedSender<A
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.list_actions {
+        print!("{}", mcsrv_tui::keymap::list_actions_text());
+        return Ok(());
+    }
     if !cli.dir.is_dir() {
         bail!(
             "{}",
@@ -109,6 +119,12 @@ async fn main() -> Result<()> {
             offline: cli.offline,
         },
     );
+
+    shell.lang_global = true;
+    match &cli.config {
+        Some(p) => shell.load_config(Some(p.clone()), true),
+        None => shell.load_config(mcsrv_tui::lua::system_config_path(), false),
+    }
 
     let mut terminal = ratatui::init();
     let result = run(

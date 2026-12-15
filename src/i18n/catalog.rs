@@ -2079,4 +2079,78 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     ("props.ty_choice", "選択 ({list})", "choice ({list})"),
     ("props.ty_str", "文字列", "string"),
+    (
+        "lua.no_config",
+        "設定ファイルがありません (既定の設定を使います)",
+        "No config file (using the defaults)",
+    ),
+    ("lua.error", "Lua: {msg}", "Lua: {msg}"),
+    (
+        "lua.error_more",
+        "Lua: {msg} (ほか {more} 件。:messages で確認)",
+        "Lua: {msg} ({more} more; see :messages)",
+    ),
+    ("keymap.err.empty", "キーが空です", "The key is empty"),
+    (
+        "keymap.err.control",
+        "制御文字は使えません (<C-x> と書いてください): {s}",
+        "Control characters are not allowed (write <C-x>): {s}",
+    ),
+    (
+        "keymap.err.key_in",
+        "{e}: <{inner}> ({s})",
+        "{e}: <{inner}> ({s})",
+    ),
+    (
+        "keymap.err.fkey",
+        "ファンクションキーが不正です",
+        "Invalid function key",
+    ),
+    (
+        "keymap.err.fkey_range",
+        "F1 から F12 まで",
+        "Only F1 to F12",
+    ),
+    ("keymap.err.unknown_key", "不明なキー名", "Unknown key name"),
+    (
+        "keymap.err.context",
+        "不明なコンテキスト: {ctx}",
+        "Unknown context: {ctx}",
+    ),
+    (
+        "keymap.err.action",
+        "不明なアクション: {name}",
+        "Unknown action: {name}",
+    ),
+    (
+        "lua.err.lang",
+        "不明な言語: {name} (先に define_lang で定義してください)",
+        "Unknown language: {name} (define it with define_lang first)",
+    ),
+    (
+        "lua.err.define_lang",
+        "define_lang: \"{name}\" は定義できません",
+        "define_lang: cannot define \"{name}\"",
+    ),
+    (
+        "lua.err.leader",
+        "leader はキー 1 つで指定してください",
+        "leader must be a single key",
+    ),
+    (
+        "lua.err.set_rhs",
+        "keymap.set: アクション名か関数を指定してください ({got} が渡されました)",
+        "keymap.set: expected an action name or a function, got {got}",
+    ),
+    ("lua.err.tab", "tab: 不明なタブです", "tab: unknown tab"),
+    (
+        "lua.err.budget",
+        "時間制限を超えました ({ms} ms)",
+        "time budget exceeded ({ms} ms)",
+    ),
+    (
+        "lua.err.not_found",
+        "{path}: 見つかりません",
+        "{path}: not found",
+    ),
 ];

@@ -138,10 +138,6 @@ impl Shell {
         fx
     }
 
-    fn run_lua_binding(&mut self, _id: usize, _count: Option<usize>) -> Vec<ShellEffect> {
-        Vec::new()
-    }
-
     fn popup_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(p) = self.popup.as_mut() else {

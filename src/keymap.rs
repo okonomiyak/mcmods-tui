@@ -166,7 +166,7 @@ pub fn notation_seq(seq: &[Key]) -> String {
 /// Vim 表記のキー列を読む。`leader` は `<leader>` の展開先。
 pub fn parse_seq(s: &str, leader: Key) -> Result<Vec<Key>, String> {
     if s.is_empty() {
-        return Err("キーが空です".into());
+        return Err(crate::t!("keymap.err.empty"));
     }
     let chars: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
@@ -178,14 +178,15 @@ pub fn parse_seq(s: &str, leader: Key) -> Result<Vec<Key>, String> {
             && rel > 0
         {
             let inner: String = chars[i + 1..i + 1 + rel].iter().collect();
-            out.push(parse_special(&inner, leader).map_err(|e| format!("{e}: <{inner}> ({s})"))?);
+            out.push(
+                parse_special(&inner, leader)
+                    .map_err(|e| crate::t!("keymap.err.key_in", e = e, inner = inner, s = s))?,
+            );
             i += rel + 2;
             continue;
         }
         if c.is_control() {
-            return Err(format!(
-                "制御文字は使えません (<C-x> と書いてください): {s}"
-            ));
+            return Err(crate::t!("keymap.err.control", s = s));
         }
         out.push(Key::plain(c));
         i += 1;
@@ -234,16 +235,16 @@ fn parse_special(inner: &str, leader: Key) -> Result<Key, String> {
         "bar" => KeyCode::Char('|'),
         "bslash" => KeyCode::Char('\\'),
         l if l.starts_with('f') && l.len() > 1 && l[1..].chars().all(|c| c.is_ascii_digit()) => {
-            let n: u8 = l[1..].parse().map_err(|_| "ファンクションキーが不正です")?;
+            let n: u8 = l[1..].parse().map_err(|_| crate::t!("keymap.err.fkey"))?;
             if !(1..=12).contains(&n) {
-                return Err("F1 から F12 まで".into());
+                return Err(crate::t!("keymap.err.fkey_range"));
             }
             KeyCode::F(n)
         }
         _ if rest.chars().count() == 1 && !mods.is_empty() => {
             KeyCode::Char(rest.chars().next().unwrap_or(' '))
         }
-        _ => return Err("不明なキー名".into()),
+        _ => return Err(crate::t!("keymap.err.unknown_key")),
     };
     Ok(Key::new(code, mods))
 }
@@ -891,12 +892,12 @@ impl Keymap {
     /// 割り当てる。同じキー列が既にあれば置き換え、なければ先頭に追加する。
     pub fn set(&mut self, ctx: &str, lhs: &str, target: Target) -> Result<(), String> {
         if !is_context(ctx) {
-            return Err(format!("不明なコンテキスト: {ctx}"));
+            return Err(crate::t!("keymap.err.context", ctx = ctx));
         }
         if let Target::Action(name) = &target
             && action_def(name).is_none()
         {
-            return Err(format!("不明なアクション: {name}"));
+            return Err(crate::t!("keymap.err.action", name = name));
         }
         let seq = parse_seq(lhs, self.leader)?;
         let v = self.maps.entry(ctx.to_string()).or_default();
@@ -910,7 +911,7 @@ impl Keymap {
 
     pub fn del(&mut self, ctx: &str, lhs: &str) -> Result<bool, String> {
         if !is_context(ctx) {
-            return Err(format!("不明なコンテキスト: {ctx}"));
+            return Err(crate::t!("keymap.err.context", ctx = ctx));
         }
         let seq = parse_seq(lhs, self.leader)?;
         let v = self.maps.entry(ctx.to_string()).or_default();

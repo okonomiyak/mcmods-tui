@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 mod keys;
+mod luacfg;
 pub use keys::{Popup, expand_template};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -111,6 +112,12 @@ pub struct Shell {
     pub popup: Option<Popup>,
     /// 最近のメッセージ (`:messages`)。
     pub messages: Vec<(String, bool)>,
+    /// Lua 設定 (読み込み後に作られる)。
+    pub lua: Option<crate::lua::LuaHost>,
+    pub lua_path: Option<PathBuf>,
+    pub lua_explicit: bool,
+    /// 言語を他のスレッドの既定にもする (main だけが立てる)。
+    pub lang_global: bool,
 }
 
 impl Shell {
@@ -177,6 +184,10 @@ impl Shell {
             engine: crate::keymap::KeyEngine::default(),
             popup: None,
             messages: Vec::new(),
+            lua: None,
+            lua_path: None,
+            lua_explicit: false,
+            lang_global: false,
         }
     }
 
@@ -214,7 +225,7 @@ impl Shell {
     }
 
     /// `Send` を送り先に応じた副作用へ置き換える。
-    fn route(&mut self, effects: Vec<ShellEffect>) -> Vec<ShellEffect> {
+    pub(crate) fn route(&mut self, effects: Vec<ShellEffect>) -> Vec<ShellEffect> {
         let mut v = Vec::with_capacity(effects.len());
         for e in effects {
             match e {
@@ -478,6 +489,10 @@ impl Shell {
             return None;
         }
         match cmd {
+            "source" | "so" => {
+                self.source();
+                Some(Vec::new())
+            }
             "keymaps" => {
                 self.show_keymaps();
                 Some(Vec::new())

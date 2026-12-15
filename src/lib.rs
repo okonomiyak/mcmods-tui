@@ -7,6 +7,7 @@ pub mod export;
 pub mod i18n;
 pub mod icon;
 pub mod keymap;
+pub mod lua;
 pub mod mods;
 pub mod server;
 pub mod shell;
