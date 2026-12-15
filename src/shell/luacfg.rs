@@ -54,6 +54,11 @@ impl Shell {
         let (lang, errors) = {
             let mut sh = host.shared.borrow_mut();
             self.km = sh.km.clone();
+            self.mclogs_api = sh
+                .options
+                .get("mclogs_api")
+                .cloned()
+                .unwrap_or_else(|| crate::mclogs::DEFAULT_API.to_string());
             (sh.lang.clone(), std::mem::take(&mut sh.errors))
         };
         crate::i18n::install(lang.clone());

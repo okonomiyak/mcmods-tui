@@ -520,8 +520,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "logs.end_follow_filter_pick",
-        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ",
-        "{k1:cursor.bottom}:end+follow {k1:logs.filter_cycle}:filter {k1:logs.open}:pick file {k1:search.forward}:search {k1:scroll.left}/{k1:scroll.right}:scroll :h help",
+        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:logs.upload}:mclo.gs {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ",
+        "{k1:cursor.bottom}:end+follow {k1:logs.filter_cycle}:filter {k1:logs.open}:pick file {k1:logs.upload}:upload {k1:search.forward}:search {k1:scroll.left}/{k1:scroll.right}:scroll :h help",
     ),
     ("logs.logs_tab", "ログタブ", "Logs tab"),
     (
@@ -2152,5 +2152,84 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "lua.err.not_found",
         "{path}: 見つかりません",
         "{path}: not found",
+    ),
+    (
+        "mclogs.confirm",
+        "{name} ({lines}行, {size}) を mclo.gs に公開アップロードします。URL を知っている人は誰でも閲覧できます (IP アドレス等は自動で伏せられます)。{note}よろしいですか? (y/n)",
+        "Upload {name} ({lines} lines, {size}) to mclo.gs publicly? Anyone with the URL can read it (IP addresses etc. are masked automatically). {note}Continue? (y/n)",
+    ),
+    (
+        "mclogs.note_truncated",
+        "長いので最後の {kept} 行 (全 {total} 行中) だけを送ります。",
+        "It is too long, so only the last {kept} of {total} lines are sent. ",
+    ),
+    ("mclogs.uploading", "アップロード中…", "Uploading…"),
+    (
+        "mclogs.done",
+        "アップロードしました: {url} (クリップボードへコピー)",
+        "Uploaded: {url} (copied to the clipboard)",
+    ),
+    (
+        "mclogs.failed",
+        "アップロードに失敗しました: {e}",
+        "Upload failed: {e}",
+    ),
+    ("mclogs.cancelled", "キャンセルしました", "Cancelled"),
+    (
+        "mclogs.not_here",
+        "このタブにはアップロードできるログがありません (ログタブかサーバータブで実行してください)",
+        "Nothing to upload here (use the Logs or Server tab)",
+    ),
+    (
+        "mclogs.empty",
+        "アップロードする内容がありません",
+        "There is nothing to upload",
+    ),
+    ("mclogs.console_name", "コンソール", "console"),
+    (
+        "mclogs.history_failed",
+        "履歴を保存できません: {e}",
+        "Cannot save the upload history: {e}",
+    ),
+    ("mclogs.deleting", "削除しています…", "Deleting…"),
+    (
+        "mclogs.delete_confirm",
+        "mclo.gs からこのログを削除します。よろしいですか? (y/n)",
+        "Delete this log from mclo.gs? (y/n)",
+    ),
+    ("mclogs.deleted", "削除しました", "Deleted"),
+    (
+        "mclogs.delete_failed",
+        "削除に失敗しました: {e}",
+        "Delete failed: {e}",
+    ),
+    ("mclogs.copied", "URL をコピーしました", "URL copied"),
+    (
+        "mclogs.no_history",
+        "  (アップロード履歴はありません)",
+        "  (no uploads yet)",
+    ),
+    ("mclogs.expired", " (期限切れ)", " (expired)"),
+    ("mclogs.expires", "期限 {at}", "expires {at}"),
+    (
+        "mclogs.popup_title",
+        " アップロード履歴 (y:コピー o:開く dd:削除 Esc:閉じる) ",
+        " Uploads (y:copy o:open dd:delete Esc:close) ",
+    ),
+    (
+        "mclogs.err.bad_response",
+        "応答が不正です",
+        "Invalid response",
+    ),
+    ("mclogs.err.http", "HTTP {status}", "HTTP {status}"),
+    (
+        "mclogs.err.net",
+        "通信できません: {e}",
+        "Cannot connect: {e}",
+    ),
+    (
+        "lua.err.option",
+        "set_option: 不明なオプション: {name}",
+        "set_option: unknown option: {name}",
     ),
 ];

@@ -482,6 +482,7 @@ impl App {
             | AppEvent::Worlds { .. }
             | AppEvent::Players { .. }
             | AppEvent::Config(_)
+            | AppEvent::Mclogs(_)
             | AppEvent::Server(_)
             | AppEvent::Tick => None,
             AppEvent::Scanned { generation, result } => {

@@ -551,6 +551,13 @@ pub const ACTIONS: &[ActionDef] = &[
     a("logs", "logs.reload", &["r"], "読み直す", "Reload"),
     a(
         "logs",
+        "logs.upload",
+        &["U"],
+        "表示中のログを mclo.gs にアップロード (確認あり)",
+        "Upload the shown log to mclo.gs (asks first)",
+    ),
+    a(
+        "logs",
         "scroll.left",
         &["zh"],
         "横スクロール (左)",

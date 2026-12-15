@@ -895,6 +895,16 @@ impl Pane for ServerTab {
         self.input.is_some() || self.confirm.is_some()
     }
 
+    fn upload_source(&self) -> Option<(String, Vec<String>)> {
+        Some((
+            crate::t!("mclogs.console_name"),
+            self.console_texts()
+                .iter()
+                .map(|l| crate::mclogs::strip_ansi(l))
+                .collect(),
+        ))
+    }
+
     fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out) {
         self.sender = out.sender;
         if self.confirm.is_some() {
