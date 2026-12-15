@@ -20,16 +20,26 @@ fn shell() -> (tempfile::TempDir, mcsrv_tui::shell::Shell) {
 }
 
 #[test]
-fn server_mode_has_four_tabs_in_order() {
+fn server_mode_has_the_tabs_in_order() {
     let (_d, sh) = shell();
     assert_eq!(sh.mode, DirMode::Server);
     assert_eq!(
         sh.tabs,
-        vec![TabId::Overview, TabId::Mods, TabId::Settings, TabId::Logs]
+        vec![
+            TabId::Overview,
+            TabId::Mods,
+            TabId::Settings,
+            TabId::Logs,
+            TabId::Worlds,
+            TabId::Players
+        ]
     );
     assert_eq!(sh.active_tab(), TabId::Overview);
     let labels: Vec<_> = sh.tabs.iter().map(|t| t.label()).collect();
-    assert_eq!(labels, ["概要", "MOD", "設定", "ログ"]);
+    assert_eq!(
+        labels,
+        ["概要", "MOD", "設定", "ログ", "ワールド", "プレイヤー"]
+    );
 }
 
 #[test]
@@ -51,11 +61,13 @@ fn gt_and_gt_capital_cycle() {
     assert_eq!(sh.active_tab(), TabId::Settings);
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
+    sk(&mut sh, "gt");
+    sk(&mut sh, "gt");
     assert_eq!(sh.active_tab(), TabId::Overview, "wraps around");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Logs, "wraps backwards");
+    assert_eq!(sh.active_tab(), TabId::Players, "wraps backwards");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Settings);
+    assert_eq!(sh.active_tab(), TabId::Worlds);
 }
 
 #[test]
@@ -68,8 +80,12 @@ fn count_gt_goes_to_absolute_tab() {
     sk(&mut sh, "4gt");
     assert_eq!(sh.active_tab(), TabId::Logs);
     sk(&mut sh, "9gt");
-    assert_eq!(sh.active_tab(), TabId::Logs, "out of range clamps to last");
-    sk(&mut sh, "2gT");
+    assert_eq!(
+        sh.active_tab(),
+        TabId::Players,
+        "out of range clamps to last"
+    );
+    sk(&mut sh, "4gT");
     assert_eq!(sh.active_tab(), TabId::Mods, "count backwards");
 }
 
@@ -96,7 +112,7 @@ fn tab_and_shift_tab() {
     sk(&mut sh, "<S-Tab>");
     assert_eq!(sh.active_tab(), TabId::Mods);
     sk(&mut sh, "<S-Tab><S-Tab>");
-    assert_eq!(sh.active_tab(), TabId::Logs);
+    assert_eq!(sh.active_tab(), TabId::Players);
 }
 
 #[test]
@@ -113,7 +129,7 @@ fn tab_commands() {
     sk(&mut sh, ":tab 1<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tablast<CR>");
-    assert_eq!(sh.active_tab(), TabId::Logs);
+    assert_eq!(sh.active_tab(), TabId::Players);
     sk(&mut sh, ":tabfirst<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tab 0<CR>");
@@ -279,7 +295,7 @@ fn every_tab_renders_at_every_small_size_without_panicking() {
         (3, 100),
         (120, 2),
     ];
-    for tab in 1..=4 {
+    for tab in 1..=6 {
         sk(&mut sh, &format!("{tab}gt"));
         for (w, h) in sizes {
             render(&mut sh, w, h);
@@ -324,4 +340,31 @@ fn background_results_for_other_tabs_do_not_disturb_the_active_tab() {
     }
     assert_eq!(sh.active_tab(), TabId::Settings);
     assert!(sh.overview.data.status.is_some());
+}
+
+#[test]
+fn tab_hint_is_always_in_the_footer_and_survives_narrow_widths() {
+    let (_d, mut sh) = shell();
+    for tab in 1..=6 {
+        sk(&mut sh, &format!("{tab}gt"));
+        for w in [120u16, 60, 24] {
+            let s = render(&mut sh, w, 20);
+            let last = s.lines().rfind(|l| !l.trim().is_empty()).unwrap();
+            assert!(
+                last.contains("gt/Tab:次のタブ"),
+                "tab {tab} width {w}: {last:?}"
+            );
+        }
+    }
+    // also when the MOD folder is missing, and not in legacy mode
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "server.properties", "");
+    let mut sh = server_shell(d.path());
+    sk(&mut sh, "2gt");
+    let s = render(&mut sh, 60, 10);
+    assert!(s.contains("gt/Tab:次のタブ"));
+    let t = tempfile::tempdir().unwrap();
+    write(t.path(), "a.jar", "x");
+    let mut sh = shell_with_mode(t.path(), DirMode::ModsOnly);
+    assert!(!render(&mut sh, 100, 10).contains("gt/Tab"));
 }

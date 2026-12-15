@@ -2,7 +2,9 @@
 
 pub mod logs;
 pub mod overview;
+pub mod players;
 pub mod props;
+pub mod worlds;
 
 use std::fs;
 use std::io::Read;
@@ -23,6 +25,10 @@ pub enum DirMode {
 pub enum ServerKind {
     Vanilla,
     Paper,
+    Spigot,
+    Bukkit,
+    Purpur,
+    Folia,
     Fabric,
     Quilt,
     Forge,
@@ -35,6 +41,10 @@ impl ServerKind {
         match self {
             ServerKind::Vanilla => "Vanilla",
             ServerKind::Paper => "Paper",
+            ServerKind::Spigot => "Spigot",
+            ServerKind::Bukkit => "Bukkit",
+            ServerKind::Purpur => "Purpur",
+            ServerKind::Folia => "Folia",
             ServerKind::Fabric => "Fabric",
             ServerKind::Quilt => "Quilt",
             ServerKind::Forge => "Forge",
@@ -52,6 +62,25 @@ impl ServerKind {
             ServerKind::NeoForge => Some(Loader::NeoForge),
             _ => None,
         }
+    }
+}
+
+impl ServerKind {
+    /// プラグイン (`plugins/`) の更新確認に使うサーバー種別。
+    pub fn plugin_loader(self) -> Option<Loader> {
+        match self {
+            ServerKind::Paper => Some(Loader::Paper),
+            ServerKind::Spigot => Some(Loader::Spigot),
+            ServerKind::Bukkit => Some(Loader::Bukkit),
+            ServerKind::Purpur => Some(Loader::Purpur),
+            ServerKind::Folia => Some(Loader::Folia),
+            _ => None,
+        }
+    }
+
+    /// Bukkit 系 (プラグインを読むサーバー) か。
+    pub fn is_plugin_server(self) -> bool {
+        self.plugin_loader().is_some()
     }
 }
 
@@ -339,28 +368,63 @@ pub fn detect(dir: &Path) -> ServerInfo {
         };
         return finish(mk(ServerKind::Fabric, mc, lv, ev), dir, &names);
     }
-    // Paper 系
-    let paper_jar = names.iter().find(|n| {
-        let l = n.to_lowercase();
-        l.ends_with(".jar")
-            && ["paper-", "purpur-", "folia-"]
-                .iter()
-                .any(|p| l.starts_with(p))
-    });
-    if paper_jar.is_some()
-        || dir.join("config/paper-global.yml").is_file()
-        || dir.join("paper.yml").is_file()
-        || fs::read_dir(dir.join("cache"))
-            .map(|rd| {
-                rd.flatten()
-                    .any(|e| e.file_name().to_string_lossy().starts_with("mojang_"))
-            })
-            .unwrap_or(false)
-    {
-        let ev = paper_jar
-            .cloned()
-            .unwrap_or_else(|| "config/paper-global.yml".to_string());
-        return finish(mk(ServerKind::Paper, None, None, &ev), dir, &names);
+    // Paper 系 / Spigot / Bukkit
+    let jar_with = |prefixes: &[&str]| {
+        names.iter().find(|n| {
+            let l = n.to_lowercase();
+            l.ends_with(".jar") && prefixes.iter().any(|p| l.starts_with(p))
+        })
+    };
+    let cache_mojang = fs::read_dir(dir.join("cache"))
+        .map(|rd| {
+            rd.flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("mojang_"))
+        })
+        .unwrap_or(false);
+    let paper_cfg =
+        dir.join("config/paper-global.yml").is_file() || dir.join("paper.yml").is_file();
+    let candidates: [(ServerKind, Option<&String>); 4] = [
+        (ServerKind::Folia, jar_with(&["folia-"])),
+        (ServerKind::Purpur, jar_with(&["purpur-"])),
+        (ServerKind::Paper, jar_with(&["paper-"])),
+        (ServerKind::Spigot, jar_with(&["spigot-"])),
+    ];
+    for (kind, jar) in candidates {
+        if let Some(j) = jar {
+            return finish(mk(kind, None, None, j), dir, &names);
+        }
+    }
+    if let Some(j) = jar_with(&["craftbukkit-", "bukkit-"]) {
+        return finish(mk(ServerKind::Bukkit, None, None, j), dir, &names);
+    }
+    if dir.join("purpur.yml").is_file() {
+        return finish(
+            mk(ServerKind::Purpur, None, None, "purpur.yml"),
+            dir,
+            &names,
+        );
+    }
+    if paper_cfg || cache_mojang {
+        let ev = if paper_cfg {
+            "config/paper-global.yml"
+        } else {
+            "cache/mojang_*.jar"
+        };
+        return finish(mk(ServerKind::Paper, None, None, ev), dir, &names);
+    }
+    if dir.join("spigot.yml").is_file() {
+        return finish(
+            mk(ServerKind::Spigot, None, None, "spigot.yml"),
+            dir,
+            &names,
+        );
+    }
+    if dir.join("bukkit.yml").is_file() {
+        return finish(
+            mk(ServerKind::Bukkit, None, None, "bukkit.yml"),
+            dir,
+            &names,
+        );
     }
     // Vanilla
     if let Some(n) = names.iter().find(|n| {

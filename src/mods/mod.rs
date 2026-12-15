@@ -24,6 +24,17 @@ pub enum Loader {
     Forge,
     #[value(name = "neoforge")]
     NeoForge,
+    // プラグインサーバー (plugins/ の更新確認用)
+    #[value(name = "paper")]
+    Paper,
+    #[value(name = "spigot")]
+    Spigot,
+    #[value(name = "bukkit")]
+    Bukkit,
+    #[value(name = "purpur")]
+    Purpur,
+    #[value(name = "folia")]
+    Folia,
 }
 
 impl Loader {
@@ -34,6 +45,11 @@ impl Loader {
             Loader::Quilt => "Quilt",
             Loader::Forge => "Forge",
             Loader::NeoForge => "NeoForge",
+            Loader::Paper => "Paper",
+            Loader::Spigot => "Spigot",
+            Loader::Bukkit => "Bukkit",
+            Loader::Purpur => "Purpur",
+            Loader::Folia => "Folia",
         }
     }
 
@@ -44,6 +60,11 @@ impl Loader {
             Loader::Quilt => "quilt",
             Loader::Forge => "forge",
             Loader::NeoForge => "neoforge",
+            Loader::Paper => "paper",
+            Loader::Spigot => "spigot",
+            Loader::Bukkit => "bukkit",
+            Loader::Purpur => "purpur",
+            Loader::Folia => "folia",
         }
     }
 
@@ -54,6 +75,8 @@ impl Loader {
             Loader::Fabric => 4,
             Loader::Quilt => 5,
             Loader::NeoForge => 6,
+            // CurseForge にはプラグイン用のローダー ID が無い (modLoader が null のものだけ一致する)
+            Loader::Paper | Loader::Spigot | Loader::Bukkit | Loader::Purpur | Loader::Folia => 0,
         }
     }
 
@@ -62,6 +85,14 @@ impl Loader {
         match self {
             Loader::Quilt => vec![Loader::Quilt, Loader::Fabric],
             Loader::NeoForge if mc == "1.20.1" => vec![Loader::NeoForge, Loader::Forge],
+            Loader::Paper => vec![Loader::Paper, Loader::Spigot, Loader::Bukkit],
+            Loader::Purpur => vec![
+                Loader::Purpur,
+                Loader::Paper,
+                Loader::Spigot,
+                Loader::Bukkit,
+            ],
+            Loader::Spigot => vec![Loader::Spigot, Loader::Bukkit],
             other => vec![other],
         }
     }
@@ -256,6 +287,20 @@ mod tests {
             vec![Loader::NeoForge]
         );
         assert_eq!(Loader::Fabric.compatible("1.20.1"), vec![Loader::Fabric]);
+        let names = |l: Loader| -> Vec<&'static str> {
+            l.compatible("1.21.1")
+                .into_iter()
+                .map(Loader::modrinth_name)
+                .collect()
+        };
+        assert_eq!(names(Loader::Paper), ["paper", "spigot", "bukkit"]);
+        assert_eq!(
+            names(Loader::Purpur),
+            ["purpur", "paper", "spigot", "bukkit"]
+        );
+        assert_eq!(names(Loader::Folia), ["folia"]);
+        assert_eq!(names(Loader::Spigot), ["spigot", "bukkit"]);
+        assert_eq!(names(Loader::Bukkit), ["bukkit"]);
         assert_eq!(Loader::Forge.curseforge_id(), 1);
         assert_eq!(Loader::Fabric.curseforge_id(), 4);
         assert_eq!(Loader::Quilt.curseforge_id(), 5);

@@ -61,6 +61,14 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                 })
             }
             ShellEffect::Mods(_) => None,
+            ShellEffect::Plugins(Effect::Reload) => {
+                let result = scan_dir(&sh.plugins.dir).map_err(|e| format!("{e:#}"));
+                Some(AppEvent::Plugins(Box::new(AppEvent::Scanned {
+                    generation: sh.plugins.generation,
+                    result,
+                })))
+            }
+            ShellEffect::Plugins(_) => None,
             ShellEffect::LoadOverview { generation, dir } => {
                 let quick = gather_quick(&dir);
                 let level = quick.level_name.clone();
@@ -83,6 +91,72 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                 generation,
                 msg: OverviewMsg::Status(probe_status(&dir, &level, port)),
             }),
+            ShellEffect::LoadWorlds { generation, dir } => {
+                let quick = mcsrv_tui::tabs::worlds::load_quick(&dir);
+                let sizes = mcsrv_tui::tabs::worlds::load_sizes(&dir, &quick);
+                queue.extend(sh.handle_event(AppEvent::Worlds {
+                    generation,
+                    msg: quick,
+                }));
+                Some(AppEvent::Worlds {
+                    generation,
+                    msg: sizes,
+                })
+            }
+            ShellEffect::StartBackup {
+                op,
+                dir,
+                level,
+                stamp,
+                cancel,
+            } => Some(AppEvent::Worlds {
+                generation: op,
+                msg: mcsrv_tui::tabs::worlds::WorldsMsg::BackupDone(
+                    mcsrv_tui::server::worlds::create_backup(
+                        &dir,
+                        &level,
+                        &stamp,
+                        &cancel,
+                        &|_| {},
+                    ),
+                ),
+            }),
+            ShellEffect::StartRestore {
+                op,
+                dir,
+                level,
+                backup,
+                stamp,
+                cancel,
+            } => Some(AppEvent::Worlds {
+                generation: op,
+                msg: mcsrv_tui::tabs::worlds::WorldsMsg::RestoreDone(
+                    mcsrv_tui::server::worlds::restore_backup(
+                        &dir,
+                        &level,
+                        &backup,
+                        &stamp,
+                        &cancel,
+                        &|_| {},
+                    ),
+                ),
+            }),
+            ShellEffect::LookupPlayer { op, name, base } => {
+                // run on its own thread/runtime so a mock server on the test runtime keeps serving
+                let res = std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(mcsrv_tui::server::players::mojang_lookup(&base, &name))
+                })
+                .join()
+                .unwrap();
+                Some(AppEvent::Players {
+                    generation: op,
+                    msg: mcsrv_tui::tabs::players::PlayersMsg::Lookup(res),
+                })
+            }
             ShellEffect::ListLogs { generation, dir } => Some(AppEvent::Log {
                 generation,
                 msg: LogMsg::Sources(list_sources(&dir)),

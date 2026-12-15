@@ -10,11 +10,15 @@ use mcsrv_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
 use mcsrv_tui::mods::{Loader, scan_dir};
 use mcsrv_tui::server::logs::{list_sources, load, poll};
 use mcsrv_tui::server::overview::{compute_sizes, gather_quick, probe_status};
+use mcsrv_tui::server::players::mojang_lookup;
+use mcsrv_tui::server::worlds::{create_backup, restore_backup};
 use mcsrv_tui::server::{DirMode, classify, detect};
 use mcsrv_tui::shell::Shell;
 use mcsrv_tui::tabs::ShellEffect;
 use mcsrv_tui::tabs::logview::LogMsg;
 use mcsrv_tui::tabs::overview::OverviewMsg;
+use mcsrv_tui::tabs::players::PlayersMsg;
+use mcsrv_tui::tabs::worlds::{WorldsMsg, load_quick, load_sizes};
 use mcsrv_tui::ui;
 use mcsrv_tui::update::{UpdateMsg, run_updates};
 use tokio::sync::mpsc::UnboundedSender;
@@ -47,13 +51,22 @@ struct Cli {
     output: Option<PathBuf>,
 }
 
-fn spawn_scan(dir: PathBuf, generation: u64, tx: UnboundedSender<AppEvent>) {
+/// プラグイン一覧宛てのイベントは包んで送る。
+fn tagged(plugin: bool, ev: AppEvent) -> AppEvent {
+    if plugin {
+        AppEvent::Plugins(Box::new(ev))
+    } else {
+        ev
+    }
+}
+
+fn spawn_scan(dir: PathBuf, generation: u64, plugin: bool, tx: UnboundedSender<AppEvent>) {
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || scan_dir(&dir))
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r.map_err(|e| format!("{e:#}")));
-        let _ = tx.send(AppEvent::Scanned { generation, result });
+        let _ = tx.send(tagged(plugin, AppEvent::Scanned { generation, result }));
     });
 }
 
@@ -76,6 +89,11 @@ async fn main() -> Result<()> {
         cli.mc_version.clone().or(server.mc_version.clone()),
         cli.loader.or(server.kind.loader()),
     );
+    // plugins/ の更新確認はサーバー種別 (Paper など) をローダーとして使う
+    let plugin_cfg = CheckConfig::new(
+        cli.mc_version.clone().or(server.mc_version.clone()),
+        server.kind.plugin_loader(),
+    );
     if let Some(fmt) = cli.export {
         return run_cli(&mods_dir, &cfg, cli.offline, fmt, cli.output.as_deref()).await;
     }
@@ -90,15 +108,29 @@ async fn main() -> Result<()> {
     );
 
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, &mut shell, cfg, cli.image_protocol).await;
+    let result = run(
+        &mut terminal,
+        &mut shell,
+        Cfgs {
+            mods: cfg,
+            plugins: plugin_cfg,
+        },
+        cli.image_protocol,
+    )
+    .await;
     ratatui::restore();
     result
+}
+
+struct Cfgs {
+    mods: CheckConfig,
+    plugins: CheckConfig,
 }
 
 async fn run(
     terminal: &mut ratatui::DefaultTerminal,
     shell: &mut Shell,
-    cfg: CheckConfig,
+    cfg: Cfgs,
     image_protocol: ImageProtocol,
 ) -> Result<()> {
     // 先に 1 フレーム描いて画面を見せる (picker は halfblocks の仮のまま)。
@@ -106,6 +138,8 @@ async fn run(
     terminal.draw(|f| ui::draw_shell(f, shell))?;
     shell.mods.picker = detect_picker(image_protocol);
     shell.mods.cache_dir = cache_dir();
+    shell.plugins.picker = shell.mods.picker.clone();
+    shell.plugins.cache_dir = shell.mods.cache_dir.clone();
     terminal.clear()?;
     terminal.draw(|f| ui::draw_shell(f, shell))?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
@@ -148,14 +182,24 @@ async fn run(
             break;
         }
     }
-    if let Some(t) = tasks.icon.take() {
-        t.abort();
+    shell.worlds.cancel_running();
+    for t in [&mut tasks.mods, &mut tasks.plugins] {
+        if let Some(t) = t.icon.take() {
+            t.abort();
+        }
     }
     // 更新の適用中に終了する場合は、ファイルが中途半端にならないよう完了を待つ
     if shell.mods.updating
-        && let Some(t) = tasks.update.take()
+        && let Some(t) = tasks.mods.update.take()
     {
         shell.mods.progress = "更新の完了を待っています…".into();
+        terminal.draw(|f| ui::draw_shell(f, shell))?;
+        let _ = t.await;
+    }
+    if shell.plugins.updating
+        && let Some(t) = tasks.plugins.update.take()
+    {
+        shell.plugins.progress = "更新の完了を待っています…".into();
         terminal.draw(|f| ui::draw_shell(f, shell))?;
         let _ = t.await;
     }
@@ -163,10 +207,64 @@ async fn run(
 }
 
 #[derive(Default)]
-struct Tasks {
+struct ListTasks {
     check: Option<JoinHandle<()>>,
     update: Option<JoinHandle<()>>,
     icon: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Tasks {
+    mods: ListTasks,
+    plugins: ListTasks,
+}
+
+impl ListTasks {
+    fn run(
+        &mut self,
+        plugin: bool,
+        effect: Effect,
+        app: &mcsrv_tui::app::App,
+        cfg: &CheckConfig,
+        tx: &UnboundedSender<AppEvent>,
+    ) {
+        match effect {
+            Effect::Reload => {
+                if let Some(t) = self.check.take() {
+                    t.abort();
+                }
+                spawn_scan(app.dir.clone(), app.generation, plugin, tx.clone());
+            }
+            Effect::LoadIcon(req) => {
+                start_icon(&mut self.icon, req, plugin, tx.clone());
+            }
+            Effect::StartUpdate {
+                generation,
+                dir,
+                jobs,
+                known_projects,
+            } => {
+                let cfg = cfg.clone();
+                let tx = tx.clone();
+                self.update = Some(tokio::spawn(async move {
+                    run_updates(&cfg, &dir, jobs, known_projects, &|msg: UpdateMsg| {
+                        let _ = tx.send(tagged(plugin, AppEvent::Update { generation, msg }));
+                    })
+                    .await;
+                }));
+            }
+            Effect::StartCheck { generation, items } => {
+                let cfg = cfg.clone();
+                let tx = tx.clone();
+                self.check = Some(tokio::spawn(async move {
+                    run_check(&cfg, items, &|msg| {
+                        let _ = tx.send(tagged(plugin, AppEvent::Check { generation, msg }));
+                    })
+                    .await;
+                }));
+            }
+        }
+    }
 }
 
 impl Tasks {
@@ -174,44 +272,12 @@ impl Tasks {
         &mut self,
         effect: ShellEffect,
         shell: &Shell,
-        cfg: &CheckConfig,
+        cfg: &Cfgs,
         tx: &UnboundedSender<AppEvent>,
     ) {
         match effect {
-            ShellEffect::Mods(Effect::Reload) => {
-                if let Some(t) = self.check.take() {
-                    t.abort();
-                }
-                spawn_scan(shell.mods.dir.clone(), shell.mods.generation, tx.clone());
-            }
-            ShellEffect::Mods(Effect::LoadIcon(req)) => {
-                start_icon(&mut self.icon, req, tx.clone());
-            }
-            ShellEffect::Mods(Effect::StartUpdate {
-                generation,
-                dir,
-                jobs,
-                known_projects,
-            }) => {
-                let cfg = cfg.clone();
-                let tx = tx.clone();
-                self.update = Some(tokio::spawn(async move {
-                    run_updates(&cfg, &dir, jobs, known_projects, &|msg: UpdateMsg| {
-                        let _ = tx.send(AppEvent::Update { generation, msg });
-                    })
-                    .await;
-                }));
-            }
-            ShellEffect::Mods(Effect::StartCheck { generation, items }) => {
-                let cfg = cfg.clone();
-                let tx = tx.clone();
-                self.check = Some(tokio::spawn(async move {
-                    run_check(&cfg, items, &|msg| {
-                        let _ = tx.send(AppEvent::Check { generation, msg });
-                    })
-                    .await;
-                }));
-            }
+            ShellEffect::Mods(e) => self.mods.run(false, e, &shell.mods, &cfg.mods, tx),
+            ShellEffect::Plugins(e) => self.plugins.run(true, e, &shell.plugins, &cfg.plugins, tx),
             ShellEffect::LoadOverview { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {
@@ -236,6 +302,79 @@ impl Tasks {
                     let _ = tx.send(AppEvent::Overview {
                         generation,
                         msg: OverviewMsg::Status(st),
+                    });
+                });
+            }
+            ShellEffect::LoadWorlds { generation, dir } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let send = |msg| {
+                        let _ = tx.send(AppEvent::Worlds { generation, msg });
+                    };
+                    let quick = load_quick(&dir);
+                    let sizes = load_sizes(&dir, &quick);
+                    send(quick);
+                    send(sizes);
+                });
+            }
+            ShellEffect::StartBackup {
+                op,
+                dir,
+                level,
+                stamp,
+                cancel,
+            } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let last = std::cell::Cell::new(std::time::Instant::now());
+                    let res = create_backup(&dir, &level, &stamp, &cancel, &|p| {
+                        if last.get().elapsed() >= std::time::Duration::from_millis(100) {
+                            last.set(std::time::Instant::now());
+                            let _ = tx.send(AppEvent::Worlds {
+                                generation: op,
+                                msg: WorldsMsg::BackupProgress(p),
+                            });
+                        }
+                    });
+                    let _ = tx.send(AppEvent::Worlds {
+                        generation: op,
+                        msg: WorldsMsg::BackupDone(res),
+                    });
+                });
+            }
+            ShellEffect::StartRestore {
+                op,
+                dir,
+                level,
+                backup,
+                stamp,
+                cancel,
+            } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let last = std::cell::Cell::new(std::time::Instant::now());
+                    let res = restore_backup(&dir, &level, &backup, &stamp, &cancel, &|p| {
+                        if last.get().elapsed() >= std::time::Duration::from_millis(100) {
+                            last.set(std::time::Instant::now());
+                            let _ = tx.send(AppEvent::Worlds {
+                                generation: op,
+                                msg: WorldsMsg::RestoreProgress(p),
+                            });
+                        }
+                    });
+                    let _ = tx.send(AppEvent::Worlds {
+                        generation: op,
+                        msg: WorldsMsg::RestoreDone(res),
+                    });
+                });
+            }
+            ShellEffect::LookupPlayer { op, name, base } => {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let res = mojang_lookup(&base, &name).await;
+                    let _ = tx.send(AppEvent::Players {
+                        generation: op,
+                        msg: PlayersMsg::Lookup(res),
                     });
                 });
             }
@@ -275,6 +414,7 @@ impl Tasks {
 fn start_icon(
     task: &mut Option<JoinHandle<()>>,
     req: mcsrv_tui::icon::IconRequest,
+    plugin: bool,
     tx: UnboundedSender<AppEvent>,
 ) {
     if let Some(t) = task.take() {
@@ -282,6 +422,6 @@ fn start_icon(
     }
     *task = Some(tokio::spawn(async move {
         let out = load_icon(req).await;
-        let _ = tx.send(AppEvent::Icon(out));
+        let _ = tx.send(tagged(plugin, AppEvent::Icon(out)));
     }));
 }

@@ -123,7 +123,75 @@ fn parse_entries(zip: &mut Zip) -> (JarMeta, Vec<String>) {
     if let Some(m) = read_entry(zip, "mcmod.info").and_then(|t| parse_mcmod_info(&t)) {
         return (m, Vec::new());
     }
+    if let Some(m) = read_entry(zip, "paper-plugin.yml").and_then(|t| parse_plugin_yml(&t, true)) {
+        return (m, Vec::new());
+    }
+    if let Some(m) = read_entry(zip, "plugin.yml").and_then(|t| parse_plugin_yml(&t, false)) {
+        return (m, Vec::new());
+    }
     (JarMeta::default(), Vec::new())
+}
+
+/// YAML のスカラーを文字列にする (`version: 1.0` のような数値も受け付ける)。
+fn yaml_scalar(y: &yaml_rust2::Yaml) -> Option<String> {
+    use yaml_rust2::Yaml;
+    match y {
+        Yaml::String(s) => non_empty(Some(s)),
+        Yaml::Integer(i) => Some(i.to_string()),
+        Yaml::Real(r) => Some(r.clone()),
+        Yaml::Boolean(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// 文字列、または文字列のリスト。
+fn yaml_names(y: &yaml_rust2::Yaml) -> Vec<String> {
+    match y {
+        yaml_rust2::Yaml::Array(a) => a.iter().filter_map(yaml_scalar).collect(),
+        other => yaml_scalar(other).into_iter().collect(),
+    }
+}
+
+/// `plugin.yml` / `paper-plugin.yml` (Bukkit 系プラグイン)。
+/// 依存 ID はプラグイン名そのもの (大文字小文字を区別する)。
+/// `plugin.yml` は `depend` が必須依存 (`softdepend` は任意なので見ない)、
+/// `paper-plugin.yml` は `dependencies.server.<名前>.required` (省略時は必須)。
+pub fn parse_plugin_yml(text: &str, paper: bool) -> Option<JarMeta> {
+    use yaml_rust2::{Yaml, YamlLoader};
+    let docs = YamlLoader::load_from_str(text).ok()?;
+    let doc = docs.first()?;
+    let name = yaml_scalar(&doc["name"])?;
+    let mut provides = vec![name.clone()];
+    for p in yaml_names(&doc["provides"]) {
+        push_unique(&mut provides, p);
+    }
+    let mut depends = Vec::new();
+    if paper {
+        if let Yaml::Hash(h) = &doc["dependencies"]["server"] {
+            for (k, v) in h {
+                let Some(dep) = yaml_scalar(k) else { continue };
+                // `required` を省略した場合は必須
+                let required = v["required"].as_bool().unwrap_or(true);
+                if required {
+                    push_unique(&mut depends, dep);
+                }
+            }
+        }
+    } else {
+        for d in yaml_names(&doc["depend"]) {
+            push_unique(&mut depends, d);
+        }
+    }
+    Some(JarMeta {
+        name: Some(name.clone()),
+        version: yaml_scalar(&doc["version"]),
+        loader: Some(if paper { Loader::Paper } else { Loader::Bukkit }),
+        mod_ids: vec![name],
+        provides,
+        depends,
+        client_only: false,
+        icon: None,
+    })
 }
 
 /// アイコン指定 (文字列、またはサイズ → パスの表) から、最大サイズのパスを選ぶ。

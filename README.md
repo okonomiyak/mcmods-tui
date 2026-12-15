@@ -8,6 +8,9 @@ Minecraft サーバーのディレクトリを管理する、vim 風キーバイ
 - **MOD**: `.jar` / `.jar.disabled` の一覧、Modrinth / CurseForge での更新確認、有効/無効の切り替え、更新の適用、削除、アイコン表示
 - **設定**: `server.properties` の表形式の編集 (型の検証つき。コメントや順序は保ったまま保存)
 - **ログ**: `logs/latest.log` の追従表示、過去ログ (`.log` / `.log.gz`)・クラッシュレポートの閲覧
+- **プラグイン** (Paper / Spigot / Purpur / Folia / Bukkit、または `plugins/` がある場合): MOD タブと同じ操作で `plugins/` を管理
+- **ワールド**: ワールド一覧 (level.dat の情報・サイズ)、zip バックアップ、復元、データパックの有効/無効
+- **プレイヤー**: ホワイトリスト・OP・BAN・IP BAN の閲覧と編集
 
 ## ビルドと実行
 
@@ -30,7 +33,8 @@ cargo build --release
 
 - **サーバーモード**: `DIR` に `server.properties` / `eula.txt` / `mods/` / `plugins/` / サーバーの jar
   (`server.jar`、`paper-*.jar`、`fabric-server-launch.jar` など) のどれかがあると、サーバーのディレクトリとして開き、
-  タブ (概要 / MOD / 設定 / ログ) を表示します。MOD 一覧の対象は `DIR/mods` です (無ければ MOD タブに
+  タブ (概要 / MOD / [プラグイン] / 設定 / ログ / ワールド / プレイヤー) を表示します。プラグインタブは Paper 系のサーバー、または `plugins/` がある場合だけ、
+  MOD タブは `mods/` がある (または Paper 系でない) 場合だけ表示します (両方あるハイブリッドサーバーでは両方)。MOD 一覧の対象は `DIR/mods` です (無ければ MOD タブに
   「mods フォルダがありません」と表示し、作成後に `r` で読み込めます)。
 - **MOD のみモード**: 上の目印が無く、`*.jar` / `*.jar.disabled` が並んでいるフォルダ (= `mods` フォルダそのもの) を指定すると、
   従来どおり MOD 一覧だけを開きます (タブはありません)。
@@ -72,6 +76,8 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `:q` `:q!` `:wq` `:x` `Ctrl-c` | 終了 (どのタブからでも。設定に未保存の編集があると `:q` は拒否) |
 
 数字キーは count (`5j` など) なので、タブの切り替えには使いません。
+下部の行の右側には、どのタブでも `gt/Tab:次のタブ` を固定で表示します (狭いときは他のヒントを先に省きます)。
+バックアップ実行中に終了すると、バックアップは中止され作りかけのファイルは削除されます。
 
 ## 概要タブ
 
@@ -140,9 +146,66 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `zh` / `zl` (`←` `→`) | 横スクロール (長い行は折り返さず、横スクロールで読みます。`0` で戻す)。`:set wrap` は未対応です |
 | `r` / `:e` | 読み直し |
 
+## プラグインタブ
+
+`plugins/` の `.jar` / `.jar.disabled` を、MOD タブと同じ操作 (一覧・有効/無効・更新確認と適用・削除・書き出し・絞込/並べ替え・
+依存の確認・アイコン表示) で管理します。違いは次のとおりです。
+
+- メタデータは `plugin.yml` (`name` / `version` / `depend` = 必須依存。`softdepend` は任意なので警告しません) と
+  `paper-plugin.yml` (`dependencies.server.<名前>.required`、省略時は必須)。依存の ID はプラグイン名で、大文字小文字を区別します。
+- 更新確認は Modrinth のローダーを **サーバー種別** から決めます: Paper → `paper` `spigot` `bukkit` /
+  Purpur → `purpur` `paper` `spigot` `bukkit` / Folia → `folia` / Spigot → `spigot` `bukkit` / Bukkit → `bukkit`。
+  CurseForge はフィンガープリントで照合します (ローダーが未設定のファイルも対象)。クライアント専用の表示はありません。
+- 削除・更新で退避したファイルは `plugins_backup/<時刻>/` に入ります (MOD は `mods_backup/`)。
+  **プラグインのデータフォルダ (`plugins/<名前>/`) には一切触れません**。削除の確認文にもその旨が出ます。
+
+## ワールドタブ
+
+`level-name` のフォルダ、`<level>_nether` / `<level>_the_end`、`level.dat` を持つほかのフォルダを一覧します
+(名前・ゲームバージョン・最終プレイ・サイズ。`level.dat` が無い/壊れている場合は「不明」)。
+下にバックアップ一覧、その下に `<level>/datapacks` のデータパック一覧が出ます。`[` / `]` で操作するセクションを切り替えます。
+時刻は UTC です。
+
+| キー | 動作 |
+| --- | --- |
+| `b` / `:backup` | `backups/<level>-<YYYYMMDD-HHMMSS>.zip` を作成 (level と `_nether` / `_the_end`。`session.lock` は除く)。バックグラウンドで進捗 (ファイル数・バイト数) を表示 |
+| `Esc` / `:backup cancel` | 実行中のバックアップ・復元を中止 (`.zip.part` は削除) |
+| `R` (バックアップ欄) | そのバックアップで復元 |
+| `dd` (バックアップ欄) | バックアップを **完全に削除** (確認あり) |
+| `Space` (データパック欄) | `datapacks/` ⇔ `datapacks.disabled/` の移動で有効/無効 (再起動か `/reload` で反映) |
+| `r` | 再読込 |
+
+- バックアップは `.zip.part` に書いて、完了後に名前を変えます。サーバー起動中 (推定) は
+  `サーバー起動中です。バックアップが不完全になる可能性があります。続けますか? (y/n)` と確認します。
+- 復元は起動中 (推定) だと拒否します。手順: zip を検査 (絶対パス・`..` を含むものは拒否) → サーバーフォルダ内の一時フォルダへ展開し
+  `level.dat` を確認 → 現在のフォルダを `<名前>.before-restore-<時刻>` へ改名 → 展開したフォルダを所定の場所へ改名。
+  入れ替えより前に失敗しても現在のワールドは変わらず、入れ替えの途中で失敗したら改名を元に戻します。
+  **現在のワールドは削除しません** (不要なら手動で消してください)。
+
+## プレイヤータブ
+
+`[` / `]` で ホワイトリスト (`whitelist.json`) / OP (`ops.json`) / BAN (`banned-players.json`) / IP BAN (`banned-ips.json`) を切り替えます。
+上部に `server.properties` の `online-mode` と `white-list` を表示します。
+
+| キー | 動作 |
+| --- | --- |
+| `a` | 追加 (プレイヤー名、IP BAN は IP アドレス。BAN は続けて理由を入力 (空でも可)。期限は `forever`、実行者は `mcsrv-tui`) |
+| `Enter` (OP) | 権限レベルを 1→2→3→4→1 と切り替え |
+| `p` (OP) | `bypassesPlayerLimit` を切り替え |
+| `dd` | 削除 (確認あり) |
+| `r` | 読み直し |
+
+- UUID は `usercache.json` → (`online-mode=true` なら) Mojang API (`api.mojang.com`) → (`false` なら) オフライン UUID
+  (`OfflinePlayer:<名前>` の MD5 から作る UUID v3。Minecraft と同じ) の順で決めます。Mojang で見つからなければ
+  `プレイヤーが見つかりません`、登録済みの名前・UUID は追加せずメッセージだけ出します。
+- 書き込みのたびにディスクから読み直して 1 件だけ変更し、元のファイルを `<ファイル>.bak` へ退避 (初回のみ)、
+  一時ファイル + rename で保存します。知らないフィールドや順序はそのまま保ちます。壊れた JSON は上書きしません。
+- サーバー起動中 (推定) は書き込み前に `サーバー起動中: サーバーが変更を上書きする可能性があります (確実なのは v6 のコンソール)。続けますか? (y/n)` と確認します。
+  サーバーは自分のメモリ上のリストで上書きすることがあるため、確実に反映するにはサーバーのコンソールを使ってください。
+
 ## MOD タブ
 
-以下は MOD タブ (MOD のみモードでは画面全体) のキーです。
+以下は MOD タブ (MOD のみモードでは画面全体。プラグインタブも同じキーです) のキーです。
 
 ## 更新の適用とバックアップ
 

@@ -2,7 +2,9 @@
 
 pub mod logview;
 pub mod overview;
+pub mod players;
 pub mod settings;
+pub mod worlds;
 
 use std::path::PathBuf;
 
@@ -12,24 +14,28 @@ use ratatui::layout::Rect;
 
 use crate::server::logs::{FollowState, LogSource};
 
-/// タブの種類。表示順は `TabId::ALL` の順。
+/// タブの種類。表示順は `shell::tabs_for` が決める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabId {
     Overview,
     Mods,
+    Plugins,
     Settings,
     Logs,
+    Worlds,
+    Players,
 }
 
 impl TabId {
-    pub const ALL: [TabId; 4] = [TabId::Overview, TabId::Mods, TabId::Settings, TabId::Logs];
-
     pub fn label(self) -> &'static str {
         match self {
             TabId::Overview => "概要",
             TabId::Mods => "MOD",
+            TabId::Plugins => "プラグイン",
             TabId::Settings => "設定",
             TabId::Logs => "ログ",
+            TabId::Worlds => "ワールド",
+            TabId::Players => "プレイヤー",
         }
     }
 }
@@ -39,6 +45,8 @@ impl TabId {
 pub enum ShellEffect {
     /// MOD タブの副作用。
     Mods(crate::app::Effect),
+    /// プラグインタブの副作用 (種類は MOD と同じ)。
+    Plugins(crate::app::Effect),
     /// 概要の収集 (すぐ分かる情報 → サイズ)。
     LoadOverview { generation: u64, dir: PathBuf },
     /// 起動状態の確認。
@@ -50,6 +58,27 @@ pub enum ShellEffect {
     },
     /// ログ一覧の取得。
     ListLogs { generation: u64, dir: PathBuf },
+    /// ワールド・バックアップ・データパックの一覧。
+    LoadWorlds { generation: u64, dir: PathBuf },
+    /// ワールドのバックアップ (zip) を作る。
+    StartBackup {
+        op: u64,
+        dir: PathBuf,
+        level: String,
+        stamp: String,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
+    /// バックアップからの復元。
+    StartRestore {
+        op: u64,
+        dir: PathBuf,
+        level: String,
+        backup: PathBuf,
+        stamp: String,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
+    /// Mojang API でプレイヤー名から UUID を引く。
+    LookupPlayer { op: u64, name: String, base: String },
     /// ログの読み込み。
     LoadLog { generation: u64, source: LogSource },
     /// ログの追記確認。
@@ -90,6 +119,8 @@ pub struct DrawCtx {
     pub mod_counts: (usize, usize, usize, usize),
     pub mods_missing: bool,
     pub mods_loaded: bool,
+    /// プラグインタブがあるとき: None なら plugins フォルダが無い。
+    pub plugin_counts: Option<Option<(usize, usize, usize, usize)>>,
 }
 
 pub trait Pane {

@@ -14,6 +14,8 @@ use crate::update::UpdateMsg;
 #[derive(Debug)]
 pub enum AppEvent {
     Key(KeyEvent),
+    /// プラグイン一覧宛てのイベント (中身は MOD 一覧と同じ種類)。
+    Plugins(Box<AppEvent>),
     Resize,
     /// フォルダ走査の完了 (世代番号付き)。
     Scanned {
@@ -36,6 +38,16 @@ pub enum AppEvent {
     Overview {
         generation: u64,
         msg: OverviewMsg,
+    },
+    /// ワールドタブのデータ (一覧は再読込の世代、バックアップ・復元は操作番号)。
+    Worlds {
+        generation: u64,
+        msg: crate::tabs::worlds::WorldsMsg,
+    },
+    /// プレイヤータブの Mojang API の結果 (世代 = 問い合わせの番号)。
+    Players {
+        generation: u64,
+        msg: crate::tabs::players::PlayersMsg,
     },
     /// ログタブのデータ (世代番号付き)。
     Log {

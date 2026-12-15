@@ -12,7 +12,9 @@ use crate::mods::Loader;
 use crate::server::{DirMode, ServerInfo, detect};
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
+use crate::tabs::players::PlayersTab;
 use crate::tabs::settings::{E37, SettingsTab};
+use crate::tabs::worlds::WorldsTab;
 use crate::tabs::{DrawCtx, Out, Pane, ShellEffect, TabId};
 
 /// 非 MOD タブのコマンドライン入力。
@@ -34,6 +36,24 @@ pub struct ShellMessage {
     pub error: bool,
 }
 
+/// サーバーの種類・構成に合わせてタブを決める。
+pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
+    let has_plugins = server.kind.is_plugin_server() || dir.join("plugins").is_dir();
+    let has_mods = dir.join("mods").is_dir() || !server.kind.is_plugin_server();
+    let mut v = vec![TabId::Overview];
+    if has_mods {
+        v.push(TabId::Mods);
+    }
+    if has_plugins {
+        v.push(TabId::Plugins);
+    }
+    v.push(TabId::Settings);
+    v.push(TabId::Logs);
+    v.push(TabId::Worlds);
+    v.push(TabId::Players);
+    v
+}
+
 /// グローバルなヘルプ (タブ切り替え)。
 pub const GLOBAL_HELP: &[&str] = &[
     "タブ (全タブ共通)",
@@ -52,9 +72,15 @@ pub struct Shell {
     pub mods: App,
     pub mods_dir: PathBuf,
     pub mods_missing: bool,
+    /// プラグイン一覧 (`plugins/`。タブがあるときだけ使う)。
+    pub plugins: App,
+    pub plugins_dir: PathBuf,
+    pub plugins_missing: bool,
     pub overview: OverviewTab,
     pub settings: SettingsTab,
     pub logs: LogsTab,
+    pub worlds: WorldsTab,
+    pub players: PlayersTab,
     pub server: ServerInfo,
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
@@ -75,14 +101,23 @@ impl Shell {
         opts: Options,
     ) -> Self {
         let (mods_dir, tabs, server) = match mode {
-            DirMode::Server => (dir.join("mods"), TabId::ALL.to_vec(), detect(&dir)),
+            DirMode::Server => {
+                let server = detect(&dir);
+                (dir.join("mods"), tabs_for(&dir, &server), server)
+            }
             DirMode::ModsOnly => (dir.clone(), vec![TabId::Mods], ServerInfo::unknown()),
         };
-        let mut mods = App::new(mods_dir.clone(), cli_mc, cli_loader, opts);
+        let mut mods = App::new(mods_dir.clone(), cli_mc.clone(), cli_loader, opts);
         if mode == DirMode::Server {
             mods.hint_mc = server.mc_version.clone();
             mods.hint_loader = server.kind.loader();
         }
+        let plugins_dir = dir.join("plugins");
+        let mut plugins = App::new(plugins_dir.clone(), cli_mc, None, opts);
+        plugins.plugin = true;
+        plugins.hint_mc = server.mc_version.clone();
+        plugins.hint_loader = server.kind.plugin_loader();
+        let plugins_missing = !plugins_dir.is_dir();
         let settings = if mode == DirMode::Server {
             SettingsTab::load(&dir)
         } else {
@@ -97,9 +132,14 @@ impl Shell {
             mods,
             mods_dir,
             mods_missing,
+            plugins,
+            plugins_dir,
+            plugins_missing,
             overview: OverviewTab::new(),
             settings,
             logs: LogsTab::new(),
+            worlds: WorldsTab::new(),
+            players: PlayersTab::new(),
             server,
             should_quit: false,
             help: false,
@@ -130,8 +170,11 @@ impl Shell {
     /// 起動直後に実行する副作用。
     pub fn start(&mut self) -> Vec<ShellEffect> {
         let mut v = Vec::new();
-        if !self.mods_missing {
+        if self.tabs.contains(&TabId::Mods) && !self.mods_missing {
             v.push(ShellEffect::Mods(Effect::Reload));
+        }
+        if self.tabs.contains(&TabId::Plugins) && !self.plugins_missing {
+            v.push(ShellEffect::Plugins(Effect::Reload));
         }
         if self.multi_tab() {
             v.push(ShellEffect::LoadOverview {
@@ -147,6 +190,13 @@ impl Shell {
             mod_counts: self.mods.counts(),
             mods_missing: self.mods_missing,
             mods_loaded: !self.mods.progress.starts_with("読み込み中"),
+            plugin_counts: self.tabs.contains(&TabId::Plugins).then(|| {
+                if self.plugins_missing {
+                    None
+                } else {
+                    Some(self.plugins.counts())
+                }
+            }),
         }
     }
 
@@ -155,7 +205,9 @@ impl Shell {
             TabId::Overview => Some(&mut self.overview),
             TabId::Settings => Some(&mut self.settings),
             TabId::Logs => Some(&mut self.logs),
-            TabId::Mods => None,
+            TabId::Worlds => Some(&mut self.worlds),
+            TabId::Players => Some(&mut self.players),
+            TabId::Mods | TabId::Plugins => None,
         }
     }
 
@@ -164,14 +216,38 @@ impl Shell {
             TabId::Overview => Some(&self.overview),
             TabId::Settings => Some(&self.settings),
             TabId::Logs => Some(&self.logs),
-            TabId::Mods => None,
+            TabId::Worlds => Some(&self.worlds),
+            TabId::Players => Some(&self.players),
+            TabId::Mods | TabId::Plugins => None,
+        }
+    }
+
+    /// MOD / プラグインの一覧タブか。
+    pub fn is_list_tab(&self, id: TabId) -> bool {
+        matches!(id, TabId::Mods | TabId::Plugins)
+    }
+
+    pub fn list_app(&mut self, id: TabId) -> &mut App {
+        if id == TabId::Plugins {
+            &mut self.plugins
+        } else {
+            &mut self.mods
+        }
+    }
+
+    fn wrap_effect(id: TabId, e: Effect) -> ShellEffect {
+        if id == TabId::Plugins {
+            ShellEffect::Plugins(e)
+        } else {
+            ShellEffect::Mods(e)
         }
     }
 
     pub fn set_message(&mut self, text: impl Into<String>, error: bool) {
         let text = text.into();
-        if self.active_tab() == TabId::Mods {
-            self.mods.set_message(text, error);
+        let id = self.active_tab();
+        if self.is_list_tab(id) {
+            self.list_app(id).set_message(text, error);
         } else {
             self.message = Some(ShellMessage { text, error });
         }
@@ -334,11 +410,27 @@ impl Shell {
                 }
                 self.apply_out(out)
             }
+            AppEvent::Players { generation, msg } => {
+                let mut out = self.out();
+                self.players.apply(generation, msg, &mut out);
+                self.apply_out(out)
+            }
+            AppEvent::Worlds { generation, msg } => {
+                let mut out = self.out();
+                self.worlds.apply(generation, msg, &mut out);
+                self.apply_out(out)
+            }
             AppEvent::Log { generation, msg } => {
                 let mut out = self.out();
                 self.logs.apply(generation, msg, &mut out);
                 self.apply_out(out)
             }
+            AppEvent::Plugins(inner) => self
+                .plugins
+                .handle_event(*inner)
+                .map(ShellEffect::Plugins)
+                .into_iter()
+                .collect(),
             other => self
                 .mods
                 .handle_event(other)
@@ -380,17 +472,18 @@ impl Shell {
     // ---------- キー ----------
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
-        if self.active_tab() == TabId::Mods {
-            self.mods_key(key)
+        let id = self.active_tab();
+        if self.is_list_tab(id) {
+            self.list_key(id, key)
         } else {
             self.pane_key(key)
         }
     }
 
-    fn mods_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+    fn list_key(&mut self, id: TabId, key: KeyEvent) -> Vec<ShellEffect> {
         if self.multi_tab() {
             let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-            let m = &mut self.mods;
+            let m = self.list_app(id);
             let idle = m.confirm.is_none() && !m.show_help;
             if idle && m.mode == Mode::Normal {
                 match key.code {
@@ -423,30 +516,53 @@ impl Shell {
             if idle && m.mode == Mode::Command && key.code == KeyCode::Enter {
                 let cmd = m.input.trim().to_string();
                 if let Some(v) = self.global_command(&cmd) {
-                    self.mods.input.clear();
-                    self.mods.mode = Mode::Normal;
+                    let m = self.list_app(id);
+                    m.input.clear();
+                    m.mode = Mode::Normal;
                     return v;
                 }
             }
         }
         let mut effects = Vec::new();
-        if let Some(e) = self.mods.handle_key(key) {
-            if matches!(e, Effect::Reload) && self.mods_missing {
-                if self.mods_dir.is_dir() {
-                    self.mods_missing = false;
-                    effects.push(ShellEffect::Mods(e));
+        let missing = if id == TabId::Plugins {
+            self.plugins_missing
+        } else {
+            self.mods_missing
+        };
+        let dir = if id == TabId::Plugins {
+            self.plugins_dir.clone()
+        } else {
+            self.mods_dir.clone()
+        };
+        if let Some(e) = self.list_app(id).handle_key(key) {
+            if matches!(e, Effect::Reload) && missing {
+                if dir.is_dir() {
+                    if id == TabId::Plugins {
+                        self.plugins_missing = false;
+                    } else {
+                        self.mods_missing = false;
+                    }
+                    effects.push(Self::wrap_effect(id, e));
                 } else {
-                    self.mods.set_message("mods フォルダがありません", true);
+                    let name = if id == TabId::Plugins {
+                        "plugins"
+                    } else {
+                        "mods"
+                    };
+                    self.list_app(id)
+                        .set_message(format!("{name} フォルダがありません"), true);
                 }
             } else {
-                effects.push(ShellEffect::Mods(e));
+                effects.push(Self::wrap_effect(id, e));
             }
         }
-        if self.multi_tab() && self.mods.should_quit && self.settings.is_dirty() {
-            self.mods.should_quit = false;
-            self.mods.set_message(E37, true);
+        let dirty = self.multi_tab() && self.settings.is_dirty();
+        let app = self.list_app(id);
+        if dirty && app.should_quit {
+            app.should_quit = false;
+            app.set_message(E37, true);
         }
-        if self.mods.should_quit {
+        if app.should_quit {
             self.should_quit = true;
         }
         effects
@@ -533,6 +649,10 @@ impl Shell {
             KeyCode::BackTab => return self.tab_prev(None),
             KeyCode::Esc => {
                 self.count = None;
+                // 実行中の処理の中止など (タブ側に任せる)
+                if let Some(p) = self.pane_mut(id) {
+                    p.on_key(key, None, &mut out);
+                }
             }
             KeyCode::F(1) => self.help = true,
             KeyCode::Char('?') if !searchable && !ctrl => self.help = true,

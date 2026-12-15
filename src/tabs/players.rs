@@ -1,0 +1,566 @@
+//! プレイヤータブ (ホワイトリスト / OP / BAN / IP BAN)。
+
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table};
+use serde_json::Value;
+
+use super::{DrawCtx, Out, Pane, ShellEffect, nav, scroll_into_view};
+use crate::server::players::{
+    Applied, Change, ListKind, MOJANG_API, PlayerList, apply_change, load_list, new_entry,
+    offline_uuid, op_permission_level, prop_bool, usercache_lookup, valid_player_name,
+};
+
+pub const RUNNING_PROMPT: &str = "サーバー起動中: サーバーが変更を上書きする可能性があります (確実なのは v6 のコンソール)。続けますか? (y/n)";
+
+#[derive(Debug)]
+pub enum PlayersMsg {
+    /// Mojang API の結果: Ok(Some((uuid, 名前))) / Ok(None)=存在しない。
+    Lookup(Result<Option<(String, String)>, String>),
+}
+
+#[derive(Debug, Clone)]
+enum Stage {
+    Name,
+    Reason { name: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct Prompt {
+    stage: Stage,
+    pub buf: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Confirm {
+    pub prompt: String,
+    kind: ListKind,
+    change: Change,
+}
+
+#[derive(Debug, Clone)]
+struct PendingAdd {
+    kind: ListKind,
+    name: String,
+    reason: String,
+}
+
+#[derive(Debug)]
+pub struct PlayersTab {
+    pub kind: ListKind,
+    pub lists: Vec<Result<PlayerList, String>>,
+    cursors: [usize; 4],
+    tops: [usize; 4],
+    pub prompt: Option<Prompt>,
+    pub confirm: Option<Confirm>,
+    pending_d: bool,
+    bak_done: [bool; 4],
+    /// Mojang API への問い合わせの操作番号。
+    pub op: u64,
+    lookup: Option<PendingAdd>,
+    pub mojang_base: String,
+    pub online_mode: bool,
+    pub whitelist_on: bool,
+    pub loaded: bool,
+    rows: usize,
+}
+
+impl Default for PlayersTab {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn idx(k: ListKind) -> usize {
+    ListKind::ALL.iter().position(|x| *x == k).unwrap_or(0)
+}
+
+impl PlayersTab {
+    pub fn new() -> Self {
+        Self {
+            kind: ListKind::Whitelist,
+            lists: Vec::new(),
+            cursors: [0; 4],
+            tops: [0; 4],
+            prompt: None,
+            confirm: None,
+            pending_d: false,
+            bak_done: [false; 4],
+            op: 0,
+            lookup: None,
+            mojang_base: MOJANG_API.to_string(),
+            online_mode: true,
+            whitelist_on: false,
+            loaded: false,
+            rows: 10,
+        }
+    }
+
+    pub fn reload(&mut self, dir: &std::path::Path) {
+        self.lists = ListKind::ALL.iter().map(|k| load_list(dir, *k)).collect();
+        self.online_mode = prop_bool(dir, "online-mode", true);
+        self.whitelist_on = prop_bool(dir, "white-list", false);
+        self.loaded = true;
+        for k in ListKind::ALL {
+            let n = self.entries(k).len();
+            let c = &mut self.cursors[idx(k)];
+            if *c >= n {
+                *c = n.saturating_sub(1);
+            }
+        }
+    }
+
+    pub fn list(&self, k: ListKind) -> Option<&PlayerList> {
+        self.lists.get(idx(k)).and_then(|r| r.as_ref().ok())
+    }
+
+    pub fn entries(&self, k: ListKind) -> &[crate::server::players::Entry] {
+        self.list(k).map(|l| l.entries.as_slice()).unwrap_or(&[])
+    }
+
+    fn cur_key(&self) -> Option<String> {
+        let l = self.list(self.kind)?;
+        l.entries
+            .get(self.cursors[idx(self.kind)])
+            .map(|e| l.key_of(e))
+    }
+
+    /// 変更を実行する。起動中 (推定) なら先に確認する。
+    fn commit(&mut self, kind: ListKind, change: Change, confirmed: bool, out: &mut Out) {
+        if out.running && !confirmed {
+            self.confirm = Some(Confirm {
+                prompt: RUNNING_PROMPT.to_string(),
+                kind,
+                change,
+            });
+            return;
+        }
+        match apply_change(&out.dir, kind, &change, &mut self.bak_done[idx(kind)]) {
+            Ok(Applied::Done(m)) => out.info(m),
+            Ok(Applied::Nothing(m)) => out.error(m),
+            Err(e) => out.error(e),
+        }
+        let dir = out.dir.clone();
+        self.reload(&dir);
+    }
+
+    fn start_add(&mut self) {
+        self.prompt = Some(Prompt {
+            stage: Stage::Name,
+            buf: String::new(),
+        });
+    }
+
+    fn submit_prompt(&mut self, out: &mut Out) {
+        let Some(p) = self.prompt.take() else { return };
+        let kind = self.kind;
+        match p.stage {
+            Stage::Name => {
+                let name = p.buf.trim().to_string();
+                let ok = if kind == ListKind::IpBans {
+                    name.parse::<std::net::IpAddr>().is_ok()
+                } else {
+                    valid_player_name(&name)
+                };
+                if !ok {
+                    out.error(if kind == ListKind::IpBans {
+                        "IP アドレスが不正です"
+                    } else {
+                        "プレイヤー名が不正です (英数字と _ の 1〜16 文字)"
+                    });
+                    return;
+                }
+                if self.list(kind).is_some_and(|l| l.position(&name).is_some()) {
+                    out.error(format!("{name} は既に登録されています"));
+                    return;
+                }
+                if matches!(kind, ListKind::Bans | ListKind::IpBans) {
+                    self.prompt = Some(Prompt {
+                        stage: Stage::Reason { name },
+                        buf: String::new(),
+                    });
+                } else {
+                    self.resolve(
+                        PendingAdd {
+                            kind,
+                            name,
+                            reason: String::new(),
+                        },
+                        out,
+                    );
+                }
+            }
+            Stage::Reason { name } => {
+                self.resolve(
+                    PendingAdd {
+                        kind,
+                        name,
+                        reason: p.buf,
+                    },
+                    out,
+                );
+            }
+        }
+    }
+
+    /// UUID を決めて追加へ進む (usercache → Mojang API / オフライン UUID)。
+    fn resolve(&mut self, add: PendingAdd, out: &mut Out) {
+        if add.kind == ListKind::IpBans {
+            let e = new_entry(add.kind, &add.name, "", &add.reason, 0);
+            self.commit(add.kind, Change::Add(e), false, out);
+            return;
+        }
+        if let Some((uuid, exact)) = usercache_lookup(&out.dir, &add.name) {
+            self.finish_add(&add, &uuid, &exact, out);
+        } else if prop_bool(&out.dir, "online-mode", true) {
+            self.op += 1;
+            out.effects.push(ShellEffect::LookupPlayer {
+                op: self.op,
+                name: add.name.clone(),
+                base: self.mojang_base.clone(),
+            });
+            self.lookup = Some(add);
+            out.info("UUID を問い合わせています…");
+        } else {
+            let uuid = offline_uuid(&add.name);
+            let name = add.name.clone();
+            self.finish_add(&add, &uuid, &name, out);
+        }
+    }
+
+    fn finish_add(&mut self, add: &PendingAdd, uuid: &str, name: &str, out: &mut Out) {
+        let level = op_permission_level(&out.dir);
+        let e = new_entry(add.kind, name, uuid, &add.reason, level);
+        self.commit(add.kind, Change::Add(e), false, out);
+    }
+
+    pub fn apply(&mut self, generation: u64, msg: PlayersMsg, out: &mut Out) {
+        if generation != self.op {
+            return;
+        }
+        let Some(add) = self.lookup.take() else {
+            return;
+        };
+        match msg {
+            PlayersMsg::Lookup(Ok(Some((uuid, name)))) => self.finish_add(&add, &uuid, &name, out),
+            PlayersMsg::Lookup(Ok(None)) => out.error("プレイヤーが見つかりません"),
+            PlayersMsg::Lookup(Err(e)) => out.error(e),
+        }
+    }
+
+    fn prompt_key(&mut self, key: KeyEvent, out: &mut Out) {
+        match key.code {
+            KeyCode::Esc => {
+                self.prompt = None;
+                out.info("キャンセルしました");
+            }
+            KeyCode::Enter => self.submit_prompt(out),
+            KeyCode::Backspace => {
+                if let Some(p) = &mut self.prompt {
+                    p.buf.pop();
+                }
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(p) = &mut self.prompt {
+                    p.buf.clear();
+                }
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(p) = &mut self.prompt {
+                    p.buf.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_kind(&mut self, forward: bool) {
+        let i = idx(self.kind);
+        self.kind = ListKind::ALL[if forward { (i + 1) % 4 } else { (i + 3) % 4 }];
+    }
+}
+
+fn s(e: &crate::server::players::Entry, k: &str) -> String {
+    match e.get(k) {
+        Some(Value::String(x)) => x.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(v) => v.to_string(),
+    }
+}
+
+impl Pane for PlayersTab {
+    fn captures_input(&self) -> bool {
+        self.prompt.is_some() || self.confirm.is_some()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out) {
+        if self.prompt.is_some() {
+            self.prompt_key(key, out);
+            return;
+        }
+        if let Some(c) = self.confirm.take() {
+            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                self.commit(c.kind, c.change, true, out);
+            } else {
+                out.info("キャンセルしました");
+            }
+            return;
+        }
+        let was_d = std::mem::take(&mut self.pending_d);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let i = idx(self.kind);
+        let len = self.entries(self.kind).len();
+        if let Some(c) = nav(self.cursors[i], len, self.rows, &key, count) {
+            self.cursors[i] = c;
+            return;
+        }
+        let kind = self.kind;
+        match key.code {
+            KeyCode::Char('[') => self.set_kind(false),
+            KeyCode::Char(']') => self.set_kind(true),
+            KeyCode::Char('a') if !ctrl => {
+                if self.lookup.is_some() {
+                    out.error("UUID を問い合わせ中です");
+                } else if self.lists.get(i).is_some_and(|r| r.is_err()) {
+                    out.error("ファイルを読めないため追加できません");
+                } else {
+                    self.start_add();
+                }
+            }
+            KeyCode::Char('r') if !ctrl => {
+                let dir = out.dir.clone();
+                self.reload(&dir);
+                out.info("再読み込みしました");
+            }
+            KeyCode::Enter if kind == ListKind::Ops => {
+                if let Some(name) = self.cur_key() {
+                    let cur = self
+                        .entries(kind)
+                        .get(self.cursors[i])
+                        .and_then(|e| e.get("level"))
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let next = if (1..4).contains(&cur) { cur + 1 } else { 1 };
+                    self.commit(kind, Change::SetLevel(name, next), false, out);
+                }
+            }
+            KeyCode::Char('p') if kind == ListKind::Ops && !ctrl => {
+                if let Some(name) = self.cur_key() {
+                    self.commit(kind, Change::ToggleBypass(name), false, out);
+                }
+            }
+            KeyCode::Char('d') if !ctrl => {
+                if !was_d {
+                    self.pending_d = true;
+                } else if let Some(name) = self.cur_key() {
+                    let prompt = if out.running {
+                        RUNNING_PROMPT.to_string()
+                    } else {
+                        format!(
+                            "{name} を {} から削除します。よろしいですか? (y/n)",
+                            kind.label()
+                        )
+                    };
+                    self.confirm = Some(Confirm {
+                        prompt,
+                        kind,
+                        change: Change::Remove(name),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn goto_line(&mut self, n: usize) {
+        let len = self.entries(self.kind).len();
+        if len > 0 {
+            self.cursors[idx(self.kind)] = n.saturating_sub(1).min(len - 1);
+        }
+    }
+
+    fn command(&mut self, cmd: &str, out: &mut Out) -> bool {
+        match cmd {
+            "e" | "reload" | "refresh" => {
+                let dir = out.dir.clone();
+                self.reload(&dir);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn on_activate(&mut self, out: &mut Out) {
+        if !self.loaded {
+            let dir = out.dir.clone();
+            self.reload(&dir);
+        }
+    }
+
+    fn hint(&self) -> String {
+        if let Some(c) = &self.confirm {
+            return c.prompt.clone();
+        }
+        if let Some(p) = &self.prompt {
+            let label = match (&p.stage, self.kind) {
+                (Stage::Reason { .. }, _) => "理由 (空で省略)",
+                (_, ListKind::IpBans) => "IP アドレス",
+                _ => "プレイヤー名",
+            };
+            return format!("{label}: {}  (Enter:決定 Esc:取消)", p.buf);
+        }
+        match self.kind {
+            ListKind::Ops => "a:追加 Enter:レベル p:人数制限無視 dd:削除 []:リスト切替".into(),
+            _ => "a:追加 dd:削除 []:リスト切替 r:再読込".into(),
+        }
+    }
+
+    fn ruler(&self) -> String {
+        let n = self.entries(self.kind).len();
+        if n == 0 {
+            "0/0".into()
+        } else {
+            format!("{}/{}", self.cursors[idx(self.kind)] + 1, n)
+        }
+    }
+
+    fn help_lines(&self) -> &'static [&'static str] {
+        &[
+            "プレイヤータブ",
+            "  [ / ]                ホワイトリスト / OP / BAN / IP BAN を切り替え",
+            "  j / k / gg / G       移動",
+            "  a                    追加 (プレイヤー名または IP。BAN は理由も入力)",
+            "                       UUID は usercache.json → (online-mode=true なら) Mojang API → (false なら) オフライン UUID",
+            "  Enter                (OP) 権限レベルを 1→2→3→4→1 と切り替え",
+            "  p                    (OP) bypassesPlayerLimit を切り替え",
+            "  dd                   削除 (確認あり)",
+            "  r                    ファイルを読み直す",
+            "  書き込みごとに元のファイルを <ファイル>.bak へ退避 (初回のみ)。起動中 (推定) は確認します",
+        ]
+    }
+
+    fn draw(&mut self, f: &mut Frame, area: Rect, _ctx: &DrawCtx) {
+        let [tabs_a, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+        let mut spans = Vec::new();
+        for k in ListKind::ALL {
+            let n = self.entries(k).len();
+            let st = if k == self.kind {
+                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+            } else {
+                Style::new().fg(Color::DarkGray)
+            };
+            spans.push(Span::styled(format!(" {} ({n}) ", k.label()), st));
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(
+            format!(
+                " online-mode: {}  white-list: {}",
+                self.online_mode, self.whitelist_on
+            ),
+            Style::new().fg(Color::DarkGray),
+        ));
+        f.render_widget(Paragraph::new(Line::from(spans)), tabs_a);
+
+        let i = idx(self.kind);
+        let mut block = Block::bordered().title(format!(" {} ", self.kind.file_name()));
+        match self.lists.get(i) {
+            Some(Err(e)) => block = block.title_bottom(format!(" {e} ")),
+            Some(Ok(l)) if !l.exists => {
+                block = block.title_bottom(" ファイルがありません (追加すると作成) ")
+            }
+            _ => {}
+        }
+        let rows_n = (body.height as usize).saturating_sub(3).max(1);
+        self.rows = rows_n;
+        let entries: Vec<_> = self.entries(self.kind).to_vec();
+        self.tops[i] = scroll_into_view(self.tops[i], self.cursors[i], rows_n, entries.len());
+        let (header, widths): (Vec<&str>, Vec<Constraint>) = match self.kind {
+            ListKind::Whitelist => (
+                vec!["名前", "UUID"],
+                vec![Constraint::Length(18), Constraint::Fill(1)],
+            ),
+            ListKind::Ops => (
+                vec!["名前", "レベル", "人数制限無視", "UUID"],
+                vec![
+                    Constraint::Length(18),
+                    Constraint::Length(8),
+                    Constraint::Length(14),
+                    Constraint::Fill(1),
+                ],
+            ),
+            ListKind::Bans => (
+                vec!["名前", "理由", "期限", "実行者", "日時"],
+                vec![
+                    Constraint::Length(18),
+                    Constraint::Fill(1),
+                    Constraint::Length(10),
+                    Constraint::Length(12),
+                    Constraint::Length(26),
+                ],
+            ),
+            ListKind::IpBans => (
+                vec!["IP", "理由", "期限", "実行者", "日時"],
+                vec![
+                    Constraint::Length(40),
+                    Constraint::Fill(1),
+                    Constraint::Length(10),
+                    Constraint::Length(12),
+                    Constraint::Length(26),
+                ],
+            ),
+        };
+        let rows: Vec<Row> = entries
+            .iter()
+            .enumerate()
+            .skip(self.tops[i])
+            .take(rows_n)
+            .map(|(n, e)| {
+                let cells: Vec<String> = match self.kind {
+                    ListKind::Whitelist => vec![s(e, "name"), s(e, "uuid")],
+                    ListKind::Ops => vec![
+                        s(e, "name"),
+                        s(e, "level"),
+                        if e.get("bypassesPlayerLimit").and_then(|v| v.as_bool()) == Some(true) {
+                            "はい".into()
+                        } else {
+                            "いいえ".into()
+                        },
+                        s(e, "uuid"),
+                    ],
+                    ListKind::Bans => vec![
+                        s(e, "name"),
+                        s(e, "reason"),
+                        s(e, "expires"),
+                        s(e, "source"),
+                        s(e, "created"),
+                    ],
+                    ListKind::IpBans => vec![
+                        s(e, "ip"),
+                        s(e, "reason"),
+                        s(e, "expires"),
+                        s(e, "source"),
+                        s(e, "created"),
+                    ],
+                };
+                let row = Row::new(cells.into_iter().map(Cell::from));
+                if n == self.cursors[i] {
+                    row.style(Style::new().add_modifier(Modifier::REVERSED))
+                } else {
+                    row
+                }
+            })
+            .collect();
+        let table = Table::new(rows, widths)
+            .header(
+                Row::new(header)
+                    .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)),
+            )
+            .block(block)
+            .column_spacing(1);
+        f.render_widget(table, body);
+    }
+}
