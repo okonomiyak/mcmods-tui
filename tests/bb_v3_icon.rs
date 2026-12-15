@@ -418,7 +418,6 @@ async fn failed_download_reports_failed_url_and_leaves_no_cache() {
 }
 
 #[tokio::test]
-#[ignore = "AMBIGUOUS: an undecodable 200 body (e.g. an HTML error page) is written to the disk cache and then poisons later sessions"]
 async fn undecodable_200_body_is_not_cached() {
     let s = img_server(b"<html>oops</html>".to_vec(), 200).await;
     let cache = tempfile::tempdir().unwrap();

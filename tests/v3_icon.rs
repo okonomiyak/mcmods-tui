@@ -712,3 +712,26 @@ fn small_icon_is_upscaled_to_fill_the_icon_area() {
     assert!(h >= 10, "icon only {h} rows tall");
     assert!(w >= 2 * h - 2, "icon only {w} cols wide for {h} rows");
 }
+
+#[tokio::test]
+async fn corrupt_cache_file_is_removed_and_redownloaded() {
+    let d = tempfile::tempdir().unwrap();
+    let cache = d.path().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let body = png(32, 32, [1, 2, 3]);
+    let b2 = body.clone();
+    let srv = spawn_bytes(move |_r| (200, b2.clone())).await;
+    let url = format!("{}/icons/c.png", srv.base);
+    let cached = cache.join(cache_file_name(&url));
+    std::fs::write(&cached, b"<html>junk</html>").unwrap();
+    let jar = d.path().join("none.jar");
+    let out = load_icon(req(&jar, None, Some(&url), Some(&cache))).await;
+    assert!(out.image.is_some());
+    assert!(out.failed_url.is_none());
+    assert_eq!(srv.all().len(), 1, "downloaded once");
+    assert_eq!(
+        std::fs::read(&cached).unwrap(),
+        body,
+        "replaced by good bytes"
+    );
+}
