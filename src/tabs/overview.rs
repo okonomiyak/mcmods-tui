@@ -84,7 +84,11 @@ impl OverviewTab {
     fn lines(&self, ctx: &DrawCtx) -> Vec<Line<'static>> {
         let dim = Style::new().fg(Color::DarkGray);
         let kv = |k: &str, v: String| {
-            Line::from(vec![Span::styled(format!("{k:<14}"), dim), Span::raw(v)])
+            let pad = 14usize.saturating_sub(Span::raw(k.to_string()).width());
+            Line::from(vec![
+                Span::styled(format!("{k}{}", " ".repeat(pad)), dim),
+                Span::raw(v),
+            ])
         };
         let head = |s: &str| {
             Line::from(Span::styled(
@@ -155,7 +159,7 @@ impl OverviewTab {
             ),
         };
         v.push(Line::from(vec![
-            Span::styled(format!("{:<14}", "状態"), dim),
+            Span::styled(format!("状態{}", " ".repeat(10)), dim),
             Span::styled(eula, style),
         ]));
 
