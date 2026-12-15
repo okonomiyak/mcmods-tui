@@ -246,7 +246,9 @@ pub fn lock_held(path: &Path) -> Option<bool> {
     if r != 0 {
         return None;
     }
-    Some(i32::from(fl.l_type) != libc::F_UNLCK)
+    // F_UNLCK は Linux では c_int、macOS では c_short なので l_type の型に揃えて比べる。
+    let unlocked: libc::c_short = libc::F_UNLCK as _;
+    Some(fl.l_type != unlocked)
 }
 
 #[cfg(not(unix))]

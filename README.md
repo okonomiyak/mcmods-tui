@@ -14,11 +14,44 @@ Minecraft サーバーのディレクトリを管理する、vim 風キーバイ
 - **コンフィグ**: `config/` ・ `<ワールド>/serverconfig/` ・ `defaultconfigs/` のファイルを色付きで閲覧 (`e` で外部エディタ)
 - **サーバー**: サーバーの起動・停止・再起動とコンソール (このTUIが子プロセスとして起動する)
 
-## ビルドと実行
+## インストール
+
+[Rust](https://rustup.rs/) (1.85 以降) が入っていれば、次の 1 行で `mcsrv-tui` コマンドとして使えるようになります
+(`~/.cargo/bin` に入ります。rustup で入れた Rust なら PATH は設定済みです)。
 
 ```sh
-cargo build --release
-./target/release/mcsrv-tui [DIR] [--mc-version X] [--loader fabric|quilt|forge|neoforge] [--offline] [--image-protocol auto|halfblocks|sixel|kitty|iterm2|none]
+cargo install --git https://github.com/okonomiyak/mcmods-tui --locked
+```
+
+手元にクローンしてある場合は、そのフォルダで `cargo install --path . --locked` でも同じです。
+更新するときは同じコマンドに `--force` を付けて実行し直します。アンインストールは `cargo uninstall mcsrv-tui` です。
+
+### ビルド済みファイルを使う (Rust 不要)
+
+[Releases](https://github.com/okonomiyak/mcmods-tui/releases) に、Linux 向けのビルド済みファイルを置いています (Windows / macOS では上の `cargo install` を使ってください)。
+
+| ファイル名の末尾 | 環境 |
+| --- | --- |
+| `x86_64-unknown-linux-musl.tar.gz` | Linux (x86_64)。静的リンクなので、ディストリビューションを問わず動きます |
+| `aarch64-unknown-linux-musl.tar.gz` | Linux (ARM64。Raspberry Pi 4/5 の 64bit OS、ARM の VPS など) |
+
+展開して出てくる `mcsrv-tui` を、PATH の通ったフォルダに置けばコマンドとして使えます。
+
+```sh
+tar xzf mcsrv-tui-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+install -m 755 mcsrv-tui-v0.1.0-x86_64-unknown-linux-musl/mcsrv-tui ~/.local/bin/   # ~/.local/bin が PATH にある場合
+```
+
+- 各ファイルには `.sha256` を添えています (`sha256sum -c ファイル名.sha256` で確認できます)。
+- リポジトリが非公開の間は、Releases のファイルはリポジトリにアクセスできるアカウントでしか取得できません。
+  ブラウザでログインしてダウンロードするか、`gh release download --repo okonomiyak/mcmods-tui --pattern '*linux-musl*'` を使ってください。
+
+インストールせずに試すだけなら、クローンしたフォルダで `cargo run --release -- <サーバーのフォルダ>` でも動きます。
+
+## 実行
+
+```sh
+mcsrv-tui [DIR] [--mc-version X] [--loader fabric|quilt|forge|neoforge] [--offline] [--image-protocol auto|halfblocks|sixel|kitty|iterm2|none]
 ```
 
 | オプション | 説明 |
@@ -672,6 +705,19 @@ cargo fmt
 ```
 
 API クライアントのテストはローカルのモックサーバーに対して実行します (実サービスへの通信はしません)。
+
+## リリースの作り方 (開発者向け)
+
+1. `Cargo.toml` の `version` を上げてコミットし、`main` に入れる。
+2. 同じバージョンのタグを打って push する (タグと `Cargo.toml` のバージョンが違うとビルドが失敗します)。
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+GitHub Actions (`.github/workflows/release.yml`) が ubuntu 上で Linux 向け (x86_64 / aarch64) にビルドし、Release を作ってファイルを添付します。
+Actions のページから手動実行 (Run workflow) した場合は、ビルドだけを行い、成果物は実行結果の Artifacts に置かれます (Release は作りません)。
 
 ## ライセンス
 
