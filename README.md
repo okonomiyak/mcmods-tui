@@ -106,6 +106,7 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcmods-tui ~/server/mods
 | `v` / `V` | 範囲選択。移動で範囲を広げ、`Space`/`Enter` で範囲内をまとめて切り替え。`Esc`/`v`/`V` で解除 |
 | `u` / `Ctrl-r` | 直前の切り替え・更新 (範囲選択や一括更新は 1 回分) を元に戻す / やり直す |
 | `r` | 再読込 (更新チェックも再実行) |
+| `dd` / `{n}dd` / 範囲選択で `d` | 削除 (確認あり)。ファイルは完全には消さず `mods_backup/<時刻>/` へ移動し、`u` で元に戻せます。他の有効な MOD が依存している場合は警告します |
 | `U` | 更新を適用 (選択行 / 範囲選択。確認あり) |
 | `F` / `s` | 絞込 / 並び順を切り替え |
 | `/` `?` | 前方 / 後方へインクリメンタル検索 (大文字小文字を区別せず、名前とファイル名が対象) |
@@ -121,6 +122,7 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcmods-tui ~/server/mods
 | `:{数字}` / `:$` | その行 / 最終行へ移動 |
 | `:e` `:e!` `:reload` | 再読込 |
 | `:filter X` / `:sort X` | 絞込 / 並び順 |
+| `:d` / `:delete` | 選択行を削除 |
 | `:update` / `:update all` | 選択行 / 更新可能な全 MOD を更新 |
 | `:export md\|csv\|json [パス]` | 表示中の行を書き出し |
 | `:h` `:help` | ヘルプ |
