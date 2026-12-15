@@ -441,3 +441,23 @@ fn nothing_to_upload_on_other_tabs() {
     assert!(!msg(&e.sh).contains("(y/n)"), "{}", msg(&e.sh));
     let _: &Path = e.d.path();
 }
+
+#[test]
+fn logs_footer_hint_shows_the_upload_key_and_follows_remaps() {
+    let mut e = env(LOG, "http://127.0.0.1:9");
+    let s = render(&mut e.sh, 200, 24);
+    assert!(s.contains("U:mclo.gs"), "{s}");
+    e.sh.km
+        .set(
+            "logs",
+            "X",
+            mcsrv_tui::keymap::Target::Action("logs.upload".into()),
+        )
+        .unwrap();
+    e.sh.km.del("logs", "U").unwrap();
+    let s = render(&mut e.sh, 200, 24);
+    assert!(s.contains("X:mclo.gs"), "{s}");
+    // narrow: the tab hint keeps priority
+    let s = render(&mut e.sh, 60, 24);
+    assert!(s.contains("次のタブ"), "{s}");
+}

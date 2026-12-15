@@ -520,8 +520,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "logs.end_follow_filter_pick",
-        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ",
-        "{k1:cursor.bottom}:end+follow {k1:logs.filter_cycle}:filter {k1:logs.open}:pick file {k1:search.forward}:search {k1:scroll.left}/{k1:scroll.right}:scroll :h help",
+        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:logs.upload}:mclo.gs {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ",
+        "{k1:cursor.bottom}:end+follow {k1:logs.filter_cycle}:filter {k1:logs.open}:pick file {k1:logs.upload}:upload {k1:search.forward}:search {k1:scroll.left}/{k1:scroll.right}:scroll :h help",
     ),
     ("logs.logs_tab", "ログタブ", "Logs tab"),
     (
