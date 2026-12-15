@@ -37,12 +37,12 @@ impl ListKind {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ListKind::Whitelist => "ホワイトリスト",
-            ListKind::Ops => "OP",
-            ListKind::Bans => "BAN",
-            ListKind::IpBans => "IP BAN",
+            ListKind::Whitelist => crate::t!("plist.whitelist"),
+            ListKind::Ops => "OP".to_string(),
+            ListKind::Bans => "BAN".to_string(),
+            ListKind::IpBans => "IP BAN".to_string(),
         }
     }
 
@@ -73,17 +73,30 @@ pub fn load_list(dir: &Path, kind: ListKind) -> Result<PlayerList, String> {
             if text.trim().is_empty() {
                 (Vec::new(), true)
             } else {
-                let v: Value = serde_json::from_str(text)
-                    .map_err(|e| format!("{} を解析できません: {e}", kind.file_name()))?;
+                let v: Value = serde_json::from_str(text).map_err(|e| {
+                    crate::i18n::tr_args(
+                        "plist.cannot_parse",
+                        &[
+                            ("0", (kind.file_name()).to_string()),
+                            ("e", (e).to_string()),
+                        ],
+                    )
+                })?;
                 let Value::Array(a) = v else {
-                    return Err(format!("{} が配列ではありません", kind.file_name()));
+                    return Err(crate::i18n::tr_args(
+                        "plist.is_not_an_array",
+                        &[("0", (kind.file_name()).to_string())],
+                    ));
                 };
                 let mut entries = Vec::new();
                 for item in a {
                     match item {
                         Value::Object(o) => entries.push(o),
                         _ => {
-                            return Err(format!("{} に想定外の要素があります", kind.file_name()));
+                            return Err(crate::i18n::tr_args(
+                                "plist.has_unexpected_elements",
+                                &[("0", (kind.file_name()).to_string())],
+                            ));
                         }
                     }
                 }
@@ -91,7 +104,15 @@ pub fn load_list(dir: &Path, kind: ListKind) -> Result<PlayerList, String> {
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
-        Err(e) => return Err(format!("{} を読めません: {e}", kind.file_name())),
+        Err(e) => {
+            return Err(crate::i18n::tr_args(
+                "plist.cannot_read",
+                &[
+                    ("0", (kind.file_name()).to_string()),
+                    ("e", (e).to_string()),
+                ],
+            ));
+        }
     };
     Ok(PlayerList {
         kind,
@@ -164,24 +185,40 @@ pub fn apply_change(
                     .and_then(|v| v.as_str())
                     .is_some_and(|u| list.position_uuid(u).is_some());
             if dup {
-                return Ok(Applied::Nothing(format!("{key} は既に登録されています")));
+                return Ok(Applied::Nothing(crate::i18n::tr_args(
+                    "plist.is_already_listed",
+                    &[("key", (key).to_string())],
+                )));
             }
             list.entries.push(e.clone());
-            format!("{key} を追加しました")
+            crate::i18n::tr_args("plist.added", &[("key", (key).to_string())])
         }
         Change::Remove(key) => match list.position(key) {
             Some(i) => {
                 list.entries.remove(i);
-                format!("{key} を削除しました")
+                crate::i18n::tr_args("plist.removed", &[("key", (key).to_string())])
             }
-            None => return Ok(Applied::Nothing(format!("{key} が見つかりません"))),
+            None => {
+                return Ok(Applied::Nothing(crate::i18n::tr_args(
+                    "plist.not_found",
+                    &[("key", (key).to_string())],
+                )));
+            }
         },
         Change::SetLevel(key, lv) => match list.position(key) {
             Some(i) => {
                 list.entries[i].insert("level".into(), Value::from(*lv));
-                format!("{key} の権限レベルを {lv} にしました")
+                crate::i18n::tr_args(
+                    "plist.set_the_permission_level",
+                    &[("key", (key).to_string()), ("lv", (lv).to_string())],
+                )
             }
-            None => return Ok(Applied::Nothing(format!("{key} が見つかりません"))),
+            None => {
+                return Ok(Applied::Nothing(crate::i18n::tr_args(
+                    "plist.not_found",
+                    &[("key", (key).to_string())],
+                )));
+            }
         },
         Change::ToggleBypass(key) => match list.position(key) {
             Some(i) => {
@@ -190,9 +227,17 @@ pub fn apply_change(
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 list.entries[i].insert("bypassesPlayerLimit".into(), Value::Bool(!cur));
-                format!("{key} の bypassesPlayerLimit を {} にしました", !cur)
+                crate::i18n::tr_args(
+                    "plist.set_bypassesplayerlimit_of_to",
+                    &[("key", (key).to_string()), ("0", (!cur).to_string())],
+                )
             }
-            None => return Ok(Applied::Nothing(format!("{key} が見つかりません"))),
+            None => {
+                return Ok(Applied::Nothing(crate::i18n::tr_args(
+                    "plist.not_found",
+                    &[("key", (key).to_string())],
+                )));
+            }
         },
     };
     write_list(&list, bak_done)?;
@@ -204,7 +249,12 @@ fn write_list(list: &PlayerList, bak_done: &mut bool) -> Result<(), String> {
         let bak = list
             .path
             .with_file_name(format!("{}.bak", list.kind.file_name()));
-        fs::copy(&list.path, &bak).map_err(|e| format!("バックアップを作れません: {e}"))?;
+        fs::copy(&list.path, &bak).map_err(|e| {
+            crate::i18n::tr_args(
+                "settings.cannot_create_the_backup",
+                &[("e", (e).to_string())],
+            )
+        })?;
         *bak_done = true;
     }
     let tmp = list
@@ -218,7 +268,10 @@ fn write_list(list: &PlayerList, bak_done: &mut bool) -> Result<(), String> {
     })();
     if let Err(e) = res {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("保存に失敗しました: {e}"));
+        return Err(crate::i18n::tr_args(
+            "settings.save_failed",
+            &[("e", (e).to_string())],
+        ));
     }
     Ok(())
 }
@@ -330,25 +383,22 @@ pub async fn mojang_lookup(base: &str, name: &str) -> Result<Option<(String, Str
         base.trim_end_matches('/'),
         name
     );
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Mojang API に接続できません: {e}"))?;
+    let resp = client.get(url).send().await.map_err(|e| {
+        crate::i18n::tr_args("plist.cannot_reach_the_mojang", &[("e", (e).to_string())])
+    })?;
     let status = resp.status();
     if status.as_u16() == 404 || status.as_u16() == 204 {
         return Ok(None);
     }
     if !status.is_success() {
-        return Err(format!(
-            "Mojang API が HTTP {} を返しました",
-            status.as_u16()
+        return Err(crate::i18n::tr_args(
+            "plist.the_mojang_api_returned",
+            &[("0", (status.as_u16()).to_string())],
         ));
     }
-    let v: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("Mojang API の応答を読めません: {e}"))?;
+    let v: Value = resp.json().await.map_err(|e| {
+        crate::i18n::tr_args("plist.cannot_read_the_mojang", &[("e", (e).to_string())])
+    })?;
     let id = v.get("id").and_then(|x| x.as_str());
     match id {
         Some(id) if id.replace('-', "").len() == 32 => Ok(Some((
@@ -358,7 +408,7 @@ pub async fn mojang_lookup(base: &str, name: &str) -> Result<Option<(String, Str
                 .unwrap_or(name)
                 .to_string(),
         ))),
-        _ => Err("Mojang API の応答が不正です".into()),
+        _ => Err(crate::t!("plist.invalid_mojang_api_response")),
     }
 }
 

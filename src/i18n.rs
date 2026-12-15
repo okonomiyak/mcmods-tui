@@ -1,0 +1,264 @@
+//! 表示文字列のカタログ。`ja` が既定、`en` も内蔵。
+//!
+//! - 引く順: ユーザーの上書き (`mcsrv.strings`) → 現在の言語 (自作言語は未定義なら ja) → ja → ID そのもの。
+//! - プレースホルダは `{name}` (名前つき)。`t!("id", name = value)` で埋める。
+//! - 言語の状態はスレッドごと (UI スレッドが持つ)。`install_global` で他スレッドの既定にもできる。
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use crate::keymap::ActionDef;
+
+mod catalog;
+pub use catalog::CATALOG;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lang {
+    /// "ja" / "en" / 自作言語名。
+    pub name: String,
+    /// `mcsrv.strings` による上書き (言語によらず最優先)。
+    pub overrides: HashMap<String, String>,
+    /// `mcsrv.define_lang` で作った言語の表。
+    pub custom: HashMap<String, HashMap<String, String>>,
+}
+
+impl Lang {
+    pub fn named(name: &str) -> Self {
+        Lang {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// 文字列を引く (見つからなければ ID そのもの)。
+    pub fn get(&self, id: &str) -> String {
+        self.lookup(id).unwrap_or_else(|| id.to_string())
+    }
+
+    pub fn lookup(&self, id: &str) -> Option<String> {
+        if let Some(s) = self.overrides.get(id) {
+            return Some(s.clone());
+        }
+        match self.name.as_str() {
+            "ja" | "" => {}
+            "en" => {
+                if let Some(s) = builtin(id, true) {
+                    return Some(s.to_string());
+                }
+            }
+            other => {
+                if let Some(s) = self.custom.get(other).and_then(|m| m.get(id)) {
+                    return Some(s.clone());
+                }
+            }
+        }
+        builtin(id, false).map(str::to_string)
+    }
+
+    pub fn is_known_lang(&self, name: &str) -> bool {
+        matches!(name, "ja" | "en") || self.custom.contains_key(name)
+    }
+}
+
+fn builtin(id: &str, en: bool) -> Option<&'static str> {
+    let e = CATALOG.iter().find(|(i, _, _)| *i == id)?;
+    if en {
+        (!e.2.is_empty()).then_some(e.2)
+    } else {
+        Some(e.1)
+    }
+}
+
+thread_local! {
+    static LOCAL: RefCell<Option<Lang>> = const { RefCell::new(None) };
+}
+static GLOBAL: RwLock<Option<Lang>> = RwLock::new(None);
+
+/// このスレッド (UI スレッド) の言語を設定する。
+pub fn install(l: Lang) {
+    LOCAL.with(|c| *c.borrow_mut() = Some(l));
+}
+
+/// 他のスレッドから引くときの既定 (main が呼ぶ)。
+pub fn install_global(l: Lang) {
+    if let Ok(mut g) = GLOBAL.write() {
+        *g = Some(l);
+    }
+}
+
+pub fn current() -> Lang {
+    LOCAL
+        .with(|c| c.borrow().clone())
+        .or_else(|| GLOBAL.read().ok().and_then(|g| g.clone()))
+        .unwrap_or_default()
+}
+
+pub fn tr(id: &str) -> String {
+    let local = LOCAL.with(|c| c.borrow().as_ref().map(|l| l.get(id)));
+    if let Some(s) = local {
+        return s;
+    }
+    if let Ok(g) = GLOBAL.read()
+        && let Some(l) = g.as_ref()
+    {
+        return l.get(id);
+    }
+    Lang::default().get(id)
+}
+
+/// `{name}` を埋める。未知の名前はそのまま残す。
+pub fn tr_args(id: &str, args: &[(&str, String)]) -> String {
+    fill(&tr(id), args)
+}
+
+pub fn fill(text: &str, args: &[(&str, String)]) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        if let Some(j) = rest[i..].find('}') {
+            let name = &rest[i + 1..i + j];
+            if let Some((_, v)) = args.iter().find(|(k, _)| *k == name) {
+                out.push_str(v);
+            } else {
+                out.push_str(&rest[i..i + j + 1]);
+            }
+            rest = &rest[i + j + 1..];
+        } else {
+            out.push_str(&rest[i..]);
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `t!("id")` / `t!("id", name = value, ...)`
+#[macro_export]
+macro_rules! t {
+    ($id:expr) => {
+        $crate::i18n::tr($id)
+    };
+    ($id:expr, $($k:ident = $v:expr),+ $(,)?) => {
+        $crate::i18n::tr_args($id, &[$((stringify!($k), ($v).to_string())),+])
+    };
+}
+
+/// アクションの説明 (現在の言語。`action.<name>` を上書きできる)。
+pub fn action_desc(d: &ActionDef) -> String {
+    let id = format!("action.{}", d.name);
+    let l = current();
+    if let Some(s) = l.overrides.get(&id) {
+        return s.clone();
+    }
+    if let Some(s) = l.custom.get(&l.name).and_then(|m| m.get(&id)) {
+        return s.clone();
+    }
+    if l.name == "en" {
+        d.en.to_string()
+    } else {
+        d.ja.to_string()
+    }
+}
+
+/// ビルトイン言語の名前。
+pub const BUILTIN_LANGS: &[&str] = &["ja", "en"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_chain_and_placeholders() {
+        let mut l = Lang::named("en");
+        assert_eq!(l.get("no.such.id"), "no.such.id");
+        l.overrides.insert("x".into(), "over {n}".into());
+        assert_eq!(fill(&l.get("x"), &[("n", "5".into())]), "over 5");
+        // unknown placeholder stays
+        assert_eq!(fill("a {zz} b", &[("n", "1".into())]), "a {zz} b");
+        // custom language falls back to ja for missing ids
+        let mut c = Lang::named("xx");
+        c.custom.insert(
+            "xx".into(),
+            HashMap::from([("tab.logs".into(), "LOG".into())]),
+        );
+        assert_eq!(c.get("tab.logs"), "LOG");
+        assert_eq!(c.get("tab.mods"), "MOD");
+        assert_eq!(c.get("tab.overview"), "概要");
+        // en is complete enough to differ
+        assert_eq!(Lang::named("en").get("tab.overview"), "Overview");
+    }
+
+    #[test]
+    fn every_catalog_entry_has_matching_placeholders() {
+        fn names(s: &str) -> Vec<String> {
+            let mut v: Vec<String> = Vec::new();
+            let mut rest = s;
+            while let Some(i) = rest.find('{') {
+                if let Some(j) = rest[i..].find('}') {
+                    let n = &rest[i + 1..i + j];
+                    if n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        && !v.contains(&n.to_string())
+                    {
+                        v.push(n.to_string());
+                    }
+                    rest = &rest[i + j + 1..];
+                } else {
+                    break;
+                }
+            }
+            v.sort();
+            v
+        }
+        for (id, ja, en) in CATALOG {
+            if !en.is_empty() {
+                assert_eq!(names(ja), names(en), "placeholders differ in {id}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    /// ソース中の `t!("id")` / `tr_args("id", ..)` / `tr("id")` がすべてカタログにあること。
+    #[test]
+    fn every_referenced_id_exists() {
+        let mut missing = Vec::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("i18n.rs") {
+                    let s = std::fs::read_to_string(&p).unwrap();
+                    for pat in ["crate::t!(\"", "tr_args(\"", "i18n::tr(\""] {
+                        for part in s.split(pat).skip(1) {
+                            if let Some(id) = part.split('"').next()
+                                && !CATALOG.iter().any(|(i, _, _)| *i == id)
+                            {
+                                missing.push(format!("{id} ({})", p.display()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "ids missing from the catalog: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn catalog_ids_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for (id, _, _) in CATALOG {
+            assert!(seen.insert(*id), "duplicate id {id}");
+        }
+    }
+}

@@ -89,8 +89,27 @@ impl OverviewTab {
 
     fn lines(&self, ctx: &DrawCtx) -> Vec<Line<'static>> {
         let dim = Style::new().fg(Color::DarkGray);
+        // ラベル列の幅は、表示中の言語で一番長いラベルに合わせる (表示幅で数える)
+        let label_w = [
+            "overview.type",
+            "overview.loader_version",
+            "overview.detected_from",
+            "overview.port",
+            "overview.status",
+            "overview.size",
+            "overview.last_modified",
+            "overview.count",
+            "overview.latest",
+            "view.has_update",
+            "view.status",
+        ]
+        .iter()
+        .map(|id| Span::raw(crate::i18n::tr(id)).width() + 2)
+        .max()
+        .unwrap_or(14)
+        .max(14);
         let kv = |k: &str, v: String| {
-            let pad = 14usize.saturating_sub(Span::raw(k.to_string()).width());
+            let pad = label_w.saturating_sub(Span::raw(k.to_string()).width());
             Line::from(vec![
                 Span::styled(format!("{k}{}", " ".repeat(pad)), dim),
                 Span::raw(v),
@@ -104,54 +123,69 @@ impl OverviewTab {
         };
         let mut v = Vec::new();
         let Some(q) = &self.data.quick else {
-            v.push(Line::from("読み込み中…"));
+            v.push(Line::from(crate::t!("app.loading")));
             return v;
         };
-        v.push(head("サーバー"));
+        v.push(head(&crate::t!("tab.server")));
         let s = &q.server;
-        v.push(kv("種別", s.kind.label().to_string()));
+        v.push(kv(&crate::t!("overview.type"), s.kind.label().to_string()));
         v.push(kv(
             "Minecraft",
-            s.mc_version.clone().unwrap_or_else(|| "不明".into()),
+            s.mc_version
+                .clone()
+                .unwrap_or_else(|| crate::t!("overview.unknown")),
         ));
         v.push(kv(
-            "ローダー版",
-            s.loader_version.clone().unwrap_or_else(|| "不明".into()),
+            &crate::t!("overview.loader_version"),
+            s.loader_version
+                .clone()
+                .unwrap_or_else(|| crate::t!("overview.unknown")),
         ));
         if let Some(e) = &s.evidence {
-            v.push(kv("判定の根拠", e.clone()));
+            v.push(kv(&crate::t!("overview.detected_from"), e.clone()));
         }
-        v.push(kv("ポート", q.port.to_string()));
+        v.push(kv(&crate::t!("overview.port"), q.port.to_string()));
         let status = match self.data.status {
-            None => "確認中…".to_string(),
+            None => crate::t!("overview.checking").to_string(),
             Some(st) => {
                 let base = if st.running() {
-                    "起動中"
+                    crate::t!("overview.running")
                 } else {
-                    "停止中"
+                    crate::t!("overview.stopped")
                 };
                 let lock = match st.locked {
-                    Some(true) => "ロックあり",
-                    Some(false) => "ロックなし",
-                    None => "ロック不明",
+                    Some(true) => crate::t!("overview.locked"),
+                    Some(false) => crate::t!("overview.unlocked"),
+                    None => crate::t!("overview.lock_unknown"),
                 };
-                format!(
-                    "{base} (推定: ポート{} / session.lock {lock})",
-                    if st.port_open {
-                        "応答あり"
-                    } else {
-                        "応答なし"
-                    }
+                crate::i18n::tr_args(
+                    "overview.estimated_port_session_lock",
+                    &[
+                        ("base", (base).to_string()),
+                        (
+                            "0",
+                            (if st.port_open {
+                                crate::t!("overview.responding")
+                            } else {
+                                crate::t!("overview.no_response")
+                            })
+                            .to_string(),
+                        ),
+                        ("lock", (lock).to_string()),
+                    ],
                 )
             }
         };
-        let mut st_line = kv("起動状態", status);
+        let mut st_line = kv(&crate::t!("overview.status"), status);
         if let Some((pid, secs)) = ctx.server_ours {
             st_line = kv(
-                "起動状態",
-                format!(
-                    "起動中 (このTUIから起動, PID {pid}, 稼働 {})",
-                    crate::tabs::server::fmt_hms(secs)
+                &crate::t!("overview.status"),
+                crate::i18n::tr_args(
+                    "overview.running_started_from_this",
+                    &[
+                        ("pid", (pid).to_string()),
+                        ("0", (crate::tabs::server::fmt_hms(secs)).to_string()),
+                    ],
                 ),
             );
             st_line.spans[1] = Span::styled(
@@ -170,7 +204,7 @@ impl OverviewTab {
         }
         if let Some(w) = &ctx.java_warning {
             v.push(Line::from(Span::styled(
-                format!("警告: {w}"),
+                crate::i18n::tr_args("overview.warning", &[("w", (w).to_string())]),
                 Style::new().fg(Color::Red),
             )));
         }
@@ -178,78 +212,125 @@ impl OverviewTab {
         v.push(Line::from(""));
         v.push(head("EULA"));
         let (eula, style) = match q.eula {
-            Eula::Accepted => ("同意済み", Style::new().fg(Color::Green)),
-            Eula::NotAccepted => ("未同意 (:eula で同意)", Style::new().fg(Color::Red)),
+            Eula::Accepted => (
+                crate::t!("overview.accepted"),
+                Style::new().fg(Color::Green),
+            ),
+            Eula::NotAccepted => (
+                crate::t!("overview.not_accepted_eula_to"),
+                Style::new().fg(Color::Red),
+            ),
             Eula::Missing => (
-                "eula.txt がありません (:eula で作成して同意)",
+                crate::t!("overview.eula_txt_is_missing"),
                 Style::new().fg(Color::Red),
             ),
         };
         v.push(Line::from(vec![
-            Span::styled(format!("状態{}", " ".repeat(10)), dim),
+            Span::styled(
+                crate::i18n::tr_args("overview.status_2", &[("0", (" ".repeat(10)).to_string())]),
+                dim,
+            ),
             Span::styled(eula, style),
         ]));
 
         v.push(Line::from(""));
-        v.push(head("ワールド"));
+        v.push(head(&crate::t!("tab.worlds")));
         v.push(kv("level-name", q.level_name.clone()));
         if q.world_exists {
             let size = match &self.data.sizes {
-                None => "計算中…".to_string(),
+                None => crate::t!("overview.calculating").to_string(),
                 Some(s) => s.world.map(fmt_size).unwrap_or_else(|| "-".into()),
             };
-            v.push(kv("サイズ", size));
+            v.push(kv(&crate::t!("overview.size"), size));
             v.push(kv(
-                "最終更新",
+                &crate::t!("overview.last_modified"),
                 q.world_mtime.map(fmt_time).unwrap_or_else(|| "-".into()),
             ));
         } else {
-            v.push(kv("状態", "ワールドフォルダがありません".into()));
+            v.push(kv(
+                &crate::t!("view.status"),
+                crate::t!("overview.no_world_folder"),
+            ));
         }
 
         v.push(Line::from(""));
         v.push(head("MOD"));
         if ctx.mods_missing {
-            v.push(kv("状態", "mods フォルダがありません".into()));
+            v.push(kv(
+                &crate::t!("view.status"),
+                crate::t!("overview.no_mods_folder"),
+            ));
         } else if !ctx.mods_loaded {
-            v.push(kv("状態", "読み込み中…".into()));
+            v.push(kv(&crate::t!("view.status"), crate::t!("app.loading")));
         } else {
             let (t, e, d, u) = ctx.mod_counts;
-            v.push(kv("件数", format!("{t}件 (有効 {e} / 無効 {d})")));
-            v.push(kv("更新あり", format!("{u}件")));
+            v.push(kv(
+                &crate::t!("overview.count"),
+                crate::i18n::tr_args(
+                    "overview.enabled_disabled",
+                    &[
+                        ("t", (t).to_string()),
+                        ("e", (e).to_string()),
+                        ("d", (d).to_string()),
+                    ],
+                ),
+            ));
+            v.push(kv(
+                &crate::t!("view.has_update"),
+                crate::i18n::tr_args("overview.text", &[("u", (u).to_string())]),
+            ));
         }
 
         if let Some(pc) = ctx.plugin_counts {
             v.push(Line::from(""));
-            v.push(head("プラグイン"));
+            v.push(head(&crate::t!("tab.plugins")));
             match pc {
-                None => v.push(kv("状態", "plugins フォルダがありません".into())),
+                None => v.push(kv(
+                    &crate::t!("view.status"),
+                    crate::t!("overview.no_plugins_folder"),
+                )),
                 Some((t, e, d, u)) => {
-                    v.push(kv("件数", format!("{t}件 (有効 {e} / 無効 {d})")));
-                    v.push(kv("更新あり", format!("{u}件")));
+                    v.push(kv(
+                        &crate::t!("overview.count"),
+                        crate::i18n::tr_args(
+                            "overview.enabled_disabled",
+                            &[
+                                ("t", (t).to_string()),
+                                ("e", (e).to_string()),
+                                ("d", (d).to_string()),
+                            ],
+                        ),
+                    ));
+                    v.push(kv(
+                        &crate::t!("view.has_update"),
+                        crate::i18n::tr_args("overview.text", &[("u", (u).to_string())]),
+                    ));
                 }
             }
         }
 
         v.push(Line::from(""));
-        v.push(head("クラッシュレポート"));
+        v.push(head(&crate::t!("overview.crash_reports")));
         match &q.crash {
             Some(c) => v.push(kv(
-                "最新",
+                &crate::t!("overview.latest"),
                 format!(
                     "{} ({})",
                     c.name,
                     c.time.map(fmt_time).unwrap_or_else(|| "-".into())
                 ),
             )),
-            None => v.push(kv("最新", "なし".into())),
+            None => v.push(kv(
+                &crate::t!("overview.latest"),
+                crate::t!("overview.none"),
+            )),
         }
 
         v.push(Line::from(""));
-        v.push(head("フォルダのサイズ"));
+        v.push(head(&crate::t!("overview.folder_sizes")));
         match &self.data.sizes {
-            None => v.push(Line::from("計算中…")),
-            Some(s) if s.dirs.is_empty() => v.push(Line::from("(なし)")),
+            None => v.push(Line::from(crate::t!("overview.calculating"))),
+            Some(s) if s.dirs.is_empty() => v.push(Line::from(crate::t!("overview.none_2"))),
             Some(s) => {
                 for (n, sz) in &s.dirs {
                     v.push(kv(n, fmt_size(*sz)));
@@ -272,17 +353,20 @@ impl Pane for OverviewTab {
                     self.pending_eula = false;
                     match crate::server::overview::accept_eula(&out.dir) {
                         Ok(()) => {
-                            out.info("eula.txt に eula=true を書き込みました");
+                            out.info(crate::t!("overview.wrote_eula_true_to"));
                             if let Some(q) = &mut self.data.quick {
                                 q.eula = Eula::Accepted;
                             }
                         }
-                        Err(e) => out.error(format!("eula.txt を書き込めません: {e}")),
+                        Err(e) => out.error(crate::i18n::tr_args(
+                            "overview.cannot_write_eula_txt",
+                            &[("e", (e).to_string())],
+                        )),
                     }
                 }
                 _ => {
                     self.pending_eula = false;
-                    out.info("キャンセルしました");
+                    out.info(crate::t!("app.cancelled"));
                 }
             }
             return;
@@ -291,7 +375,7 @@ impl Pane for OverviewTab {
         match key.code {
             KeyCode::Char('r') if !ctrl => {
                 self.refresh(out);
-                out.info("再読み込みします");
+                out.info(crate::t!("overview.reloading"));
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 self.scroll = self.scroll.saturating_add(count.unwrap_or(1));
@@ -320,7 +404,7 @@ impl Pane for OverviewTab {
                     self.data.quick.as_ref().map(|q| &q.eula),
                     Some(Eula::Accepted)
                 ) {
-                    out.info("EULA には既に同意済みです");
+                    out.info(crate::t!("overview.the_eula_is_already"));
                 } else {
                     self.pending_eula = true;
                 }
@@ -340,24 +424,22 @@ impl Pane for OverviewTab {
 
     fn hint(&self) -> String {
         if self.pending_eula {
-            "EULA (https://aka.ms/MinecraftEULA) に同意しますか? (y/n)".into()
+            crate::t!("overview.accept_the_eula_https")
         } else {
-            "r:再読込 :eula:EULAに同意 :h ヘルプ :q 終了".into()
+            crate::t!("overview.reload_eula_accept_eula")
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "概要タブ",
-            "  r                    再読み込み (サイズ・起動状態も再計算)",
-            "  j / k                画面が狭いときのスクロール",
-            "  :eula                EULA に同意 (eula.txt に eula=true を書く。確認あり)",
-            "  起動状態は推定です (ポートへの接続と session.lock のロックで判定)",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("overview.overview_tab"),
+            crate::t!("overview.eula_accept_the_eula"),
+            crate::t!("overview.the_running_state_is"),
         ]
     }
 
     fn draw(&mut self, f: &mut Frame, area: Rect, ctx: &DrawCtx) {
-        let block = Block::bordered().title(" 概要 ");
+        let block = Block::bordered().title(crate::t!("overview.overview"));
         let inner = block.inner(area);
         f.render_widget(block, area);
         self.rows = inner.height as usize;

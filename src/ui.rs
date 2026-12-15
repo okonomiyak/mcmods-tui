@@ -95,7 +95,10 @@ pub fn draw_with(f: &mut Frame, app: &mut App, area: Rect, extra_help: &[&str]) 
     }
     draw_bottom(f, app, bottom);
     if app.show_help {
-        draw_help(f, area, extra_help, HELP_LINES);
+        match &app.help_text {
+            Some(h) => draw_help_lines(f, area, h),
+            None => draw_help(f, area, extra_help, HELP_LINES),
+        }
     }
 }
 
@@ -103,9 +106,13 @@ pub fn draw_with(f: &mut Frame, app: &mut App, area: Rect, extra_help: &[&str]) 
 pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
     use crate::tabs::{Pane, TabId};
     let area = f.area();
+    sh.sync_overrides();
     if !sh.multi_tab() {
         // mods フォルダだけを開いたとき: 従来どおり MOD 一覧のみ
         draw_with(f, &mut sh.mods, area, &[]);
+        if let Some(p) = &sh.popup {
+            draw_popup(f, area, &p.title, &p.lines, p.scroll);
+        }
         return;
     }
     let [bar, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
@@ -130,13 +137,19 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(""),
-                        Line::from(format!("  {name} フォルダがありません: {}", mdir.display())),
-                        Line::from("  フォルダを作ったあと r で読み込めます"),
+                        Line::from(crate::i18n::tr_args(
+                            "ui.the_folder_does_not",
+                            &[
+                                ("name", (name).to_string()),
+                                ("0", (mdir.display()).to_string()),
+                            ],
+                        )),
+                        Line::from(crate::t!("ui.create_the_folder_then")),
                     ])
                     .block(Block::bordered().title(if plugin {
-                        " プラグイン "
+                        crate::t!("ui.plugins")
                     } else {
-                        " MOD "
+                        " MOD ".to_string()
                     })),
                     main,
                 );
@@ -145,15 +158,18 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                     Some(m) if m.error => (m.text, Style::new().fg(Color::Red)),
                     Some(m) => (m.text, Style::new()),
                     None => (
-                        "r:再読込 :q 終了".to_string(),
+                        crate::t!("ui.r_reload_q_quit").to_string(),
                         Style::new().fg(Color::DarkGray),
                     ),
                 };
-                let [left, tab, _, _] = bottom_layout(bottom, 0, true);
+                let [left, tab, _, _] = bottom_layout(bottom, 0, Some(app.tab_hint_text.as_str()));
                 f.render_widget(Paragraph::new(text).style(style), left);
-                render_tab_hint(f, tab);
+                render_tab_hint(f, tab, &app.tab_hint_text);
                 if app.show_help {
-                    draw_help(f, body, crate::shell::GLOBAL_HELP, HELP_LINES);
+                    match &app.help_text {
+                        Some(h) => draw_help_lines(f, body, h),
+                        None => draw_help(f, body, crate::shell::GLOBAL_HELP, HELP_LINES),
+                    }
                 }
             } else {
                 app.tab_hint = true;
@@ -167,23 +183,14 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
             let input = sh.input.clone();
             let message = sh.message.clone();
             let tick_hint;
-            let (hint, ruler, captures, help_lines) = {
+            let (hint, ruler, captures) = {
                 let p = sh.pane_ref(id).expect("pane");
-                tick_hint = p.hint();
-                (
-                    tick_hint.clone(),
-                    p.ruler(),
-                    p.captures_input(),
-                    p.help_lines(),
-                )
+                tick_hint = sh.expand_hint(&p.hint());
+                (tick_hint.clone(), p.ruler(), p.captures_input())
             };
-            let showcmd = {
-                let mut s = sh.count.map(|c| c.to_string()).unwrap_or_default();
-                if let Some(p) = sh.prefix {
-                    s.push(p);
-                }
-                s
-            };
+            let help_lines = if help { sh.help_lines() } else { Vec::new() };
+            let tab_hint = sh.tab_hint_text();
+            let showcmd = sh.showcmd();
             match id {
                 TabId::Overview => sh.overview.draw(f, main, &ctx),
                 TabId::Settings => sh.settings.draw(f, main, &ctx),
@@ -194,11 +201,16 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 TabId::Server => sh.srv.draw(f, main, &ctx),
                 TabId::Mods | TabId::Plugins => {}
             }
-            draw_pane_bottom(f, bottom, &hint, &ruler, &showcmd, captures, input, message);
+            draw_pane_bottom(
+                f, bottom, &hint, &ruler, &showcmd, &tab_hint, captures, input, message,
+            );
             if help {
-                draw_help(f, body, crate::shell::GLOBAL_HELP, help_lines);
+                draw_help_lines(f, body, &help_lines);
             }
         }
+    }
+    if let Some(p) = &sh.popup {
+        draw_popup(f, body, &p.title, &p.lines, p.scroll);
     }
 }
 
@@ -232,14 +244,15 @@ fn draw_pane_bottom(
     hint: &str,
     ruler: &str,
     showcmd: &str,
+    tab_hint: &str,
     captures: bool,
     input: Option<crate::shell::InputState>,
     message: Option<crate::shell::ShellMessage>,
 ) {
     let ruler_w = ruler.chars().count() as u16 + 2;
     // 入力・確認中 (長い確認文が出る) はヒントを譲る
-    let [left, tab, mid, right] = bottom_layout(area, ruler_w, !captures);
-    render_tab_hint(f, tab);
+    let [left, tab, mid, right] = bottom_layout(area, ruler_w, (!captures).then_some(tab_hint));
+    render_tab_hint(f, tab, tab_hint);
     let mut cursor_x = None;
     let (text, style) = if captures {
         (
@@ -279,7 +292,7 @@ fn draw_pane_bottom(
 
 /// プレビューペイン (アイコン + 詳細)。
 fn draw_pane(f: &mut Frame, app: &mut App, area: Rect) {
-    let block = Block::bordered().title(" プレビュー ");
+    let block = Block::bordered().title(crate::t!("ui.preview"));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let Some(e) = app.current_entry().cloned() else {
@@ -314,34 +327,36 @@ fn draw_pane(f: &mut Frame, app: &mut App, area: Rect) {
         e.name.clone(),
         Style::new().add_modifier(Modifier::BOLD),
     ))];
-    lines.push(label("バージョン", e.version.clone()));
+    lines.push(label(&crate::t!("ui.version"), e.version.clone()));
     if !e.mod_ids.is_empty() {
         lines.push(label("ID", e.mod_ids.join(", ")));
     }
     lines.push(label(
-        "ローダー",
+        &crate::t!("ui.loader"),
         e.loader
             .map(|l| l.label().to_string())
             .unwrap_or("?".into()),
     ));
     if e.client_only {
-        lines.push(label("クライアント専用", "はい".into()));
+        lines.push(label(&crate::t!("ui.client_only"), crate::t!("ui.yes")));
     }
     let st = match &e.update {
-        UpdateStatus::Available { latest, .. } => format!("⬆ {latest}"),
+        UpdateStatus::Available { latest, .. } => {
+            crate::i18n::tr_args("ui.text", &[("latest", (latest).to_string())])
+        }
         other => other.label(),
     };
     lines.push(Line::from(vec![
-        Span::styled("更新: ", Style::new().fg(Color::DarkGray)),
+        Span::styled(crate::t!("ui.update"), Style::new().fg(Color::DarkGray)),
         Span::styled(st, status_style(&e.update)),
     ]));
     if !e.missing_deps.is_empty() {
         lines.push(Line::from(vec![
-            Span::styled("依存不足: ", Style::new().fg(Color::Yellow)),
+            Span::styled(crate::t!("ui.missing_deps"), Style::new().fg(Color::Yellow)),
             Span::raw(e.missing_deps.join(", ")),
         ]));
     }
-    lines.push(label("ファイル", e.file_name.clone()));
+    lines.push(label(&crate::t!("ui.file"), e.file_name.clone()));
     let url = e
         .project
         .as_ref()
@@ -412,10 +427,12 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
             .left_aligned(),
         )
         .title_top(
-            Line::from(format!(
-                " 絞込:{} 並び:{} ",
-                app.filter.label(),
-                app.sort.label()
+            Line::from(crate::i18n::tr_args(
+                "ui.filter_sort",
+                &[
+                    ("0", (app.filter.label()).to_string()),
+                    ("1", (app.sort.label()).to_string()),
+                ],
             ))
             .left_aligned(),
         )
@@ -477,8 +494,16 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
-    let header = Row::new(["", "", "名前", "バージョン", "更新", "元", "ファイル"])
-        .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
+    let header = Row::new([
+        String::new(),
+        String::new(),
+        crate::t!("ui.name"),
+        crate::t!("ui.version"),
+        crate::t!("ui.update_2"),
+        crate::t!("ui.source"),
+        crate::t!("ui.file"),
+    ])
+    .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
     let table = Table::new(
         rows,
         [
@@ -509,9 +534,9 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
 pub const TAB_HINT: &str = "gt/Tab:次のタブ";
 
 /// 下部バーの分割: (本文, タブのヒント, 入力中のキー, ルーラー)。狭いときは本文から削る。
-fn bottom_layout(area: Rect, ruler_w: u16, tab_hint: bool) -> [Rect; 4] {
-    let tab_w = if tab_hint {
-        (Line::from(TAB_HINT).width() as u16 + 1).min(area.width)
+fn bottom_layout(area: Rect, ruler_w: u16, tab_hint: Option<&str>) -> [Rect; 4] {
+    let tab_w = if let Some(t) = tab_hint {
+        (Line::from(t).width() as u16 + 1).min(area.width)
     } else {
         0
     };
@@ -528,10 +553,10 @@ fn bottom_layout(area: Rect, ruler_w: u16, tab_hint: bool) -> [Rect; 4] {
     [left, tab, mid, right]
 }
 
-fn render_tab_hint(f: &mut Frame, area: Rect) {
+fn render_tab_hint(f: &mut Frame, area: Rect, text: &str) {
     if area.width > 0 {
         f.render_widget(
-            Paragraph::new(Line::from(TAB_HINT))
+            Paragraph::new(Line::from(text.to_string()))
                 .style(Style::new().fg(Color::Cyan))
                 .right_aligned(),
             area,
@@ -545,9 +570,13 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     let ruler_w = ruler.chars().count() as u16 + 2;
     // y/n の確認文は長いことがあるので、確認中だけヒントを譲る
     let show_hint = app.tab_hint && app.confirm.is_none();
-    let [left, tab, mid, right] = bottom_layout(area, ruler_w, show_hint);
+    let [left, tab, mid, right] = bottom_layout(
+        area,
+        ruler_w,
+        show_hint.then_some(app.tab_hint_text.as_str()),
+    );
     if show_hint {
-        render_tab_hint(f, tab);
+        render_tab_hint(f, tab, &app.tab_hint_text);
     }
 
     let (text, style, cursor_x): (Line, Style, Option<usize>) = if let Some(c) = &app.confirm {
@@ -582,18 +611,29 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
                     (Line::from(msg.clone()), Style::new().fg(Color::Red), None)
                 } else if let Some(e) = app.current_entry().filter(|e| !e.missing_deps.is_empty()) {
                     (
-                        Line::from(format!("依存不足: {}", e.missing_deps.join(", "))),
+                        Line::from(crate::i18n::tr_args(
+                            "ui.missing_deps_2",
+                            &[("0", (e.missing_deps.join(", ")).to_string())],
+                        )),
                         Style::new().fg(Color::Yellow),
                         None,
                     )
                 } else if matches!(app.mode, Mode::Visual { .. }) {
                     (
-                        Line::from("-- 範囲選択 --  Space:切替 Esc:解除"),
+                        Line::from(crate::t!("ui.visual_space_toggle_esc")),
                         Style::new().add_modifier(Modifier::BOLD),
                         None,
                     )
                 } else {
-                    (Line::from(HINT), Style::new().fg(Color::DarkGray), None)
+                    (
+                        Line::from(
+                            app.hint_override
+                                .clone()
+                                .unwrap_or_else(|| HINT.to_string()),
+                        ),
+                        Style::new().fg(Color::DarkGray),
+                        None,
+                    )
                 }
             }
         }
@@ -611,7 +651,20 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
 }
 
 pub fn draw_help(f: &mut Frame, area: Rect, first: &[&str], second: &[&str]) {
-    let all: Vec<&str> = first.iter().chain(second.iter()).copied().collect();
+    let all: Vec<String> = first
+        .iter()
+        .chain(second.iter())
+        .map(|s| s.to_string())
+        .collect();
+    draw_help_lines(f, area, &all);
+}
+
+pub fn draw_help_lines(f: &mut Frame, area: Rect, all: &[String]) {
+    draw_popup(f, area, &crate::t!("ui.help_title"), all, 0);
+}
+
+/// 中央に出す枠つきのポップアップ。`scroll` は先頭からの行数。
+pub fn draw_popup(f: &mut Frame, area: Rect, title: &str, all: &[String], scroll: usize) {
     let w = 86u16.min(area.width);
     let h = (all.len() as u16 + 2).min(area.height);
     let [_, mid, _] = Layout::vertical([
@@ -631,14 +684,22 @@ pub fn draw_help(f: &mut Frame, area: Rect, first: &[&str], second: &[&str]) {
         .iter()
         .map(|l| {
             if l.starts_with(' ') || l.is_empty() {
-                Line::from(*l)
+                Line::from(l.as_str())
             } else {
-                Line::from(Span::styled(*l, Style::new().fg(Color::Yellow).bold()))
+                Line::from(Span::styled(
+                    l.as_str(),
+                    Style::new().fg(Color::Yellow).bold(),
+                ))
             }
         })
         .collect();
+    let max_scroll = all
+        .len()
+        .saturating_sub(popup.height.saturating_sub(2) as usize);
     f.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title(" ヘルプ ")),
+        Paragraph::new(lines)
+            .scroll((scroll.min(max_scroll) as u16, 0))
+            .block(Block::bordered().title(title.to_string())),
         popup,
     );
 }

@@ -25,10 +25,23 @@ pub fn toggle_entry(entry: &mut ModEntry) -> Result<()> {
     let new_name = toggled_name(&entry.file_name, entry.enabled);
     let new_path: PathBuf = entry.path.with_file_name(&new_name);
     if new_path.symlink_metadata().is_ok() {
-        bail!("{new_name} が既に存在するため切り替えできません");
+        bail!(
+            "{}",
+            crate::i18n::tr_args(
+                "mods.cannot_toggle_because_already",
+                &[("new_name", (new_name).to_string())]
+            )
+        );
     }
-    std::fs::rename(&entry.path, &new_path)
-        .map_err(|e| anyhow::anyhow!("{} の切り替えに失敗: {e}", entry.file_name))?;
+    std::fs::rename(&entry.path, &new_path).map_err(|e| {
+        anyhow::anyhow!(
+            "{}",
+            crate::i18n::tr_args(
+                "mods.failed_to_toggle",
+                &[("0", (entry.file_name).to_string()), ("e", (e).to_string())]
+            )
+        )
+    })?;
     entry.path = new_path;
     entry.file_name = new_name;
     entry.enabled = !entry.enabled;

@@ -186,7 +186,10 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
     };
     match std::fs::read(path) {
         Err(e) => {
-            entry.update = UpdateStatus::Error(format!("読み込めません: {e}"));
+            entry.update = UpdateStatus::Error(crate::i18n::tr_args(
+                "logs.cannot_read",
+                &[("e", (e).to_string())],
+            ));
         }
         Ok(data) => {
             entry.sha1 = hash::sha1_hex(&data);
@@ -203,7 +206,10 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
                     entry.icon_path = meta.icon;
                 }
                 Err(e) => {
-                    entry.update = UpdateStatus::Error(format!("jar を解析できません: {e}"));
+                    entry.update = UpdateStatus::Error(crate::i18n::tr_args(
+                        "mods.cannot_parse_the_jar",
+                        &[("e", (e).to_string())],
+                    ));
                 }
             }
         }
@@ -214,7 +220,9 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
 /// フォルダ内の jar を走査する (ファイルごとに並列処理)。
 pub fn scan_dir(dir: &Path) -> Result<Vec<ModEntry>> {
     let mut targets = Vec::new();
-    let rd = std::fs::read_dir(dir).with_context(|| format!("{} を開けません", dir.display()))?;
+    let rd = std::fs::read_dir(dir).with_context(|| {
+        crate::i18n::tr_args("mods.cannot_open", &[("0", (dir.display()).to_string())])
+    })?;
     for item in rd {
         let item = item?;
         let name = item.file_name().to_string_lossy().into_owned();

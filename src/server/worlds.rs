@@ -148,7 +148,7 @@ pub enum OpError {
 impl std::fmt::Display for OpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            OpError::Cancelled => write!(f, "中止しました"),
+            OpError::Cancelled => write!(f, "{}", crate::t!("wfile.cancelled")),
             OpError::Failed(s) => write!(f, "{s}"),
         }
     }
@@ -213,8 +213,9 @@ pub fn create_backup(
 ) -> Result<PathBuf, OpError> {
     let targets = backup_targets(dir, level);
     if targets.is_empty() {
-        return Err(OpError::Failed(format!(
-            "ワールドフォルダ {level} がありません"
+        return Err(OpError::Failed(crate::i18n::tr_args(
+            "wfile.world_folder_does_not",
+            &[("level", (level).to_string())],
         )));
     }
     let (files, dirs) = collect_files(dir, &targets);
@@ -224,7 +225,7 @@ pub fn create_backup(
         ..Default::default()
     };
     let out_dir = backups_dir(dir);
-    fs::create_dir_all(&out_dir).map_err(fail("backups フォルダを作れません"))?;
+    fs::create_dir_all(&out_dir).map_err(fail(&crate::t!("wfile.cannot_create_the_backups")))?;
     let final_path = unique_file(&out_dir, &format!("{level}-{stamp}"), "zip");
     let part = final_path.with_extension("zip.part");
     let result = write_zip(&part, &files, &targets, &dirs, cancel, progress, &mut prog);
@@ -233,7 +234,10 @@ pub fn create_backup(
             .map(|_| final_path.clone())
             .map_err(|e| {
                 let _ = fs::remove_file(&part);
-                OpError::Failed(format!("名前を変更できません: {e}"))
+                OpError::Failed(crate::i18n::tr_args(
+                    "wfile.cannot_rename",
+                    &[("e", (e).to_string())],
+                ))
             }),
         Err(e) => {
             let _ = fs::remove_file(&part);
@@ -252,13 +256,13 @@ fn write_zip(
     prog: &mut Progress,
 ) -> Result<(), OpError> {
     use zip::write::SimpleFileOptions;
-    let f = fs::File::create(part).map_err(fail("zip を作れません"))?;
+    let f = fs::File::create(part).map_err(fail(&crate::t!("wfile.cannot_create_the_zip")))?;
     let mut zw = zip::ZipWriter::new(std::io::BufWriter::new(f));
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     // 空のフォルダも残すため、対象フォルダ自体を先に書く
     for t in targets.iter().chain(dirs) {
         zw.add_directory(format!("{t}/"), opts)
-            .map_err(fail("zip に書けません"))?;
+            .map_err(fail(&crate::t!("wfile.cannot_write_to_the")))?;
     }
     let mut buf = vec![0u8; 256 * 1024];
     progress(*prog);
@@ -270,30 +274,42 @@ fn write_zip(
             Ok(f) => f,
             // 起動中のサーバーが消したファイルは飛ばす
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(OpError::Failed(format!("{rel} を読めません: {e}"))),
+            Err(e) => {
+                return Err(OpError::Failed(crate::i18n::tr_args(
+                    "wfile.cannot_read",
+                    &[("rel", (rel).to_string()), ("e", (e).to_string())],
+                )));
+            }
         };
         let o = opts.large_file(*len >= 0xFFFF_FFFF);
         zw.start_file(rel.as_str(), o)
-            .map_err(fail("zip に書けません"))?;
+            .map_err(fail(&crate::t!("wfile.cannot_write_to_the")))?;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(OpError::Cancelled);
             }
-            let n = src
-                .read(&mut buf)
-                .map_err(|e| OpError::Failed(format!("{rel} を読めません: {e}")))?;
+            let n = src.read(&mut buf).map_err(|e| {
+                OpError::Failed(crate::i18n::tr_args(
+                    "wfile.cannot_read",
+                    &[("rel", (rel).to_string()), ("e", (e).to_string())],
+                ))
+            })?;
             if n == 0 {
                 break;
             }
-            zw.write_all(&buf[..n]).map_err(fail("zip に書けません"))?;
+            zw.write_all(&buf[..n])
+                .map_err(fail(&crate::t!("wfile.cannot_write_to_the")))?;
             prog.bytes += n as u64;
         }
         prog.files += 1;
         progress(*prog);
     }
-    let w = zw.finish().map_err(fail("zip を閉じられません"))?;
+    let w = zw
+        .finish()
+        .map_err(fail(&crate::t!("wfile.cannot_close_the_zip")))?;
     let f = w.into_inner().map_err(|e| OpError::Failed(e.to_string()))?;
-    f.sync_all().map_err(fail("zip を保存できません"))?;
+    f.sync_all()
+        .map_err(fail(&crate::t!("wfile.cannot_save_the_zip")))?;
     Ok(())
 }
 
@@ -346,9 +362,10 @@ pub fn delete_backup(dir: &Path, path: &Path) -> Result<(), String> {
     let ok = path.parent() == Some(backups_dir(dir).as_path())
         && path.extension().is_some_and(|e| e == "zip");
     if !ok {
-        return Err("backups フォルダ内の zip ではありません".into());
+        return Err(crate::t!("wfile.not_a_zip_inside"));
     }
-    fs::remove_file(path).map_err(|e| format!("削除できません: {e}"))
+    fs::remove_file(path)
+        .map_err(|e| crate::i18n::tr_args("wfile.cannot_delete", &[("e", (e).to_string())]))
 }
 
 // ---------- 復元 ----------
@@ -398,18 +415,24 @@ pub fn restore_backup(
         format!("{level}_nether"),
         format!("{level}_the_end"),
     ];
-    let file = fs::File::open(backup).map_err(fail("バックアップを開けません"))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(fail("zip を読めません"))?;
+    let file = fs::File::open(backup).map_err(fail(&crate::t!("wfile.cannot_open_the_backup")))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(fail(&crate::t!("wfile.cannot_read_the_zip")))?;
 
     // 1. 検査
     let mut plan: Vec<(usize, PathBuf, bool)> = Vec::new();
     let mut tops: BTreeSet<String> = BTreeSet::new();
     let mut total = Progress::default();
     for i in 0..zip.len() {
-        let e = zip.by_index_raw(i).map_err(fail("zip を読めません"))?;
+        let e = zip
+            .by_index_raw(i)
+            .map_err(fail(&crate::t!("wfile.cannot_read_the_zip")))?;
         let name = e.name().map(|c| c.into_owned()).unwrap_or_default();
         let rel = safe_rel(&name).ok_or_else(|| {
-            OpError::Failed(format!("安全でないパスを含むため復元できません: {name}"))
+            OpError::Failed(crate::i18n::tr_args(
+                "wfile.cannot_restore_unsafe_path",
+                &[("name", (name).to_string())],
+            ))
         })?;
         let top = rel
             .components()
@@ -417,8 +440,9 @@ pub fn restore_backup(
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .unwrap_or_default();
         if !allowed.contains(&top) {
-            return Err(OpError::Failed(format!(
-                "想定外のフォルダを含むため復元できません: {top}"
+            return Err(OpError::Failed(crate::i18n::tr_args(
+                "wfile.cannot_restore_unexpected_fold",
+                &[("top", (top).to_string())],
             )));
         }
         tops.insert(top);
@@ -432,23 +456,24 @@ pub fn restore_backup(
         .iter()
         .any(|(_, r, d)| !d && *r == Path::new(level).join("level.dat"))
     {
-        return Err(OpError::Failed(format!(
-            "バックアップに {level}/level.dat がありません"
+        return Err(OpError::Failed(crate::i18n::tr_args(
+            "wfile.the_backup_has_no",
+            &[("level", (level).to_string())],
         )));
     }
 
     // 2. 一時フォルダへ展開
     let tmp = dir.join(format!(".restore-tmp-{stamp}"));
     if tmp.exists() {
-        return Err(OpError::Failed(format!(
-            "一時フォルダ {} が既にあります",
-            tmp.display()
+        return Err(OpError::Failed(crate::i18n::tr_args(
+            "wfile.the_temporary_folder_already",
+            &[("0", (tmp.display()).to_string())],
         )));
     }
     let cleanup = |tmp: &Path| {
         let _ = fs::remove_dir_all(tmp);
     };
-    fs::create_dir(&tmp).map_err(fail("一時フォルダを作れません"))?;
+    fs::create_dir(&tmp).map_err(fail(&crate::t!("wfile.cannot_create_the_temporary")))?;
     let mut extract = || -> Result<(), OpError> {
         let mut prog = total;
         prog.files = 0;
@@ -461,23 +486,29 @@ pub fn restore_backup(
             }
             let target = tmp.join(rel);
             if *is_dir {
-                fs::create_dir_all(&target).map_err(fail("展開できません"))?;
+                fs::create_dir_all(&target).map_err(fail(&crate::t!("wfile.cannot_extract")))?;
                 continue;
             }
             if let Some(p) = target.parent() {
-                fs::create_dir_all(p).map_err(fail("展開できません"))?;
+                fs::create_dir_all(p).map_err(fail(&crate::t!("wfile.cannot_extract")))?;
             }
-            let mut e = zip.by_index(*i).map_err(fail("zip を読めません"))?;
-            let mut out = fs::File::create(&target).map_err(fail("展開できません"))?;
+            let mut e = zip
+                .by_index(*i)
+                .map_err(fail(&crate::t!("wfile.cannot_read_the_zip")))?;
+            let mut out =
+                fs::File::create(&target).map_err(fail(&crate::t!("wfile.cannot_extract")))?;
             loop {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(OpError::Cancelled);
                 }
-                let n = e.read(&mut buf).map_err(fail("zip を読めません"))?;
+                let n = e
+                    .read(&mut buf)
+                    .map_err(fail(&crate::t!("wfile.cannot_read_the_zip")))?;
                 if n == 0 {
                     break;
                 }
-                out.write_all(&buf[..n]).map_err(fail("展開できません"))?;
+                out.write_all(&buf[..n])
+                    .map_err(fail(&crate::t!("wfile.cannot_extract")))?;
                 prog.bytes += n as u64;
             }
             prog.files += 1;
@@ -491,8 +522,9 @@ pub fn restore_backup(
     }
     if !tmp.join(level).join("level.dat").is_file() {
         cleanup(&tmp);
-        return Err(OpError::Failed(format!(
-            "展開結果に {level}/level.dat がありません"
+        return Err(OpError::Failed(crate::i18n::tr_args(
+            "wfile.the_extracted_data_has",
+            &[("level", (level).to_string())],
         )));
     }
 
@@ -537,14 +569,20 @@ pub fn swap_in(
         }
         if let Err(e) = fs::rename(&cur, dir.join(&moved)) {
             rollback(&aside, &placed);
-            return Err(format!("{n} を退避できません: {e} (元に戻しました)"));
+            return Err(crate::i18n::tr_args(
+                "wfile.cannot_move_aside_rolled",
+                &[("n", (n).to_string()), ("e", (e).to_string())],
+            ));
         }
         aside.push((n.clone(), moved));
     }
     for n in extracted {
         if let Err(e) = fs::rename(tmp.join(n), dir.join(n)) {
             rollback(&aside, &placed);
-            return Err(format!("{n} を配置できません: {e} (元に戻しました)"));
+            return Err(crate::i18n::tr_args(
+                "wfile.cannot_place_rolled_back",
+                &[("n", (n).to_string()), ("e", (e).to_string())],
+            ));
         }
         placed.push(n.clone());
     }
@@ -654,11 +692,20 @@ pub fn toggle_datapack(dir: &Path, level: &str, pack: &Datapack) -> Result<(), S
     let src = from.join(&pack.name);
     let dst = to.join(&pack.name);
     if !src.exists() {
-        return Err(format!("{} が見つかりません", pack.name));
+        return Err(crate::i18n::tr_args(
+            "wfile.not_found",
+            &[("0", (pack.name).to_string())],
+        ));
     }
     if dst.exists() {
-        return Err(format!("移動先に同名の {} があります", pack.name));
+        return Err(crate::i18n::tr_args(
+            "wfile.a_with_the_same",
+            &[("0", (pack.name).to_string())],
+        ));
     }
-    fs::create_dir_all(&to).map_err(|e| format!("フォルダを作れません: {e}"))?;
-    fs::rename(&src, &dst).map_err(|e| format!("移動できません: {e}"))
+    fs::create_dir_all(&to).map_err(|e| {
+        crate::i18n::tr_args("wfile.cannot_create_the_folder", &[("e", (e).to_string())])
+    })?;
+    fs::rename(&src, &dst)
+        .map_err(|e| crate::i18n::tr_args("wfile.cannot_move", &[("e", (e).to_string())]))
 }

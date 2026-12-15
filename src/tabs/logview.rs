@@ -175,7 +175,7 @@ impl LogsTab {
                     self.want_default = false;
                     match list.into_iter().next() {
                         Some(s) => self.open(s, out),
-                        None => self.error = Some("ログファイルがありません".into()),
+                        None => self.error = Some(crate::t!("logs.no_log_files")),
                     }
                 } else if let Some(p) = &mut self.picker {
                     p.items = list;
@@ -187,7 +187,10 @@ impl LogsTab {
                 self.loading = false;
                 match res {
                     Err(e) => {
-                        self.error = Some(format!("読み込めません: {e}"));
+                        self.error = Some(crate::i18n::tr_args(
+                            "logs.cannot_read",
+                            &[("e", (e).to_string())],
+                        ));
                         self.lines.clear();
                         self.follow_state = None;
                         self.following = false;
@@ -238,7 +241,7 @@ impl LogsTab {
                         }
                     }
                     Poll::Gone => {
-                        self.error = Some("ログファイルを読めません".into());
+                        self.error = Some(crate::t!("logs.cannot_read_the_log"));
                     }
                 }
             }
@@ -371,7 +374,10 @@ impl Pane for LogsTab {
                 if self.following {
                     self.jump_end();
                 }
-                out.info(format!("絞込: {}", self.filter.label()));
+                out.info(crate::i18n::tr_args(
+                    "logs.filter",
+                    &[("0", (self.filter.label()).to_string())],
+                ));
             }
             KeyCode::Char('o') if !ctrl => {
                 self.picker = Some(SourcePicker {
@@ -416,7 +422,7 @@ impl Pane for LogsTab {
                 true
             }
             "set wrap" | "set nowrap" => {
-                out.info("折り返しは使えません (zh / zl で横スクロール)");
+                out.info(crate::t!("logs.wrapping_is_unavailable_scroll"));
                 true
             }
             _ => false,
@@ -431,13 +437,16 @@ impl Pane for LogsTab {
                 self.cursor = i;
                 self.pause_if_up(before);
             }
-            None => out.error(format!("E486: パターンが見つかりません: {pat}")),
+            None => out.error(crate::i18n::tr_args(
+                "app.e486_pattern_not_found",
+                &[("pat", (pat).to_string())],
+            )),
         }
     }
 
     fn search_next(&mut self, reverse: bool, count: usize, out: &mut Out) {
         let Some(p) = self.search.clone() else {
-            out.error("E35: 直前の検索パターンがありません");
+            out.error(crate::t!("config.e35_no_previous_search"));
             return;
         };
         let before = self.cursor;
@@ -470,9 +479,9 @@ impl Pane for LogsTab {
 
     fn hint(&self) -> String {
         if self.picker.is_some() {
-            return "j/k:選択 Enter:開く Esc:閉じる".into();
+            return crate::t!("logs.j_k_select_enter");
         }
-        "G:末尾+追従 f:絞込 o:ファイル選択 /:検索 zh/zl:横スクロール :h ヘルプ".into()
+        crate::t!("logs.end_follow_filter_pick")
     }
 
     fn ruler(&self) -> String {
@@ -483,18 +492,10 @@ impl Pane for LogsTab {
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "ログタブ",
-            "  j / k / gg / G       移動 (G は末尾へ移動して追従を再開。上へ動くと追従停止)",
-            "  Ctrl-d / Ctrl-u      半ページ下 / 上 (Ctrl-f / Ctrl-b で 1 ページ)",
-            "  f                    絞込を切り替え (ALL → WARN以上 → ERROR)",
-            "  o                    ファイル選択 (過去ログ .log / .log.gz、crash-reports)",
-            "  / ? n N              検索 (大文字小文字を区別せず、一致をハイライト)",
-            "  zh / zl / ← / →      横スクロール (長い行は折り返さず切り詰め)",
-            "  0                    横スクロールを戻す",
-            "  r / :e               読み直す",
-            "  最新の 100000 行だけを保持します (古い行は省略)",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("logs.logs_tab"),
+            crate::t!("logs.only_the_latest_100000"),
         ]
     }
 
@@ -503,29 +504,34 @@ impl Pane for LogsTab {
             .source
             .as_ref()
             .map(|s| s.name.clone())
-            .unwrap_or_else(|| "(未選択)".into());
+            .unwrap_or_else(|| crate::t!("logs.none"));
         let follow = if self.follow_state.is_some() {
             if self.following {
-                " 追従中"
+                crate::t!("logs.following")
             } else {
-                " 停止中"
+                crate::t!("logs.paused")
             }
         } else {
-            ""
+            String::new()
         };
-        let mut block = Block::bordered().title(format!(
-            " ログ: {name}{follow} | 絞込:{} ",
-            self.filter.label()
+        let mut block = Block::bordered().title(crate::i18n::tr_args(
+            "logs.log_filter",
+            &[
+                ("name", (name).to_string()),
+                ("follow", (follow).to_string()),
+                ("0", (self.filter.label()).to_string()),
+            ],
         ));
         if self.truncated {
-            block = block.title_bottom(format!(
-                " 古い行を省略しました (最新 {MAX_LINES} 行のみ表示) "
+            block = block.title_bottom(crate::i18n::tr_args(
+                "logs.older_lines_omitted_showing",
+                &[("MAX_LINES", (MAX_LINES).to_string())],
             ));
         }
         if let Some(e) = &self.error {
             block = block.title_bottom(Line::from(format!(" {e} ")).right_aligned());
         } else if self.loading {
-            block = block.title_bottom(Line::from(" 読み込み中… ").right_aligned());
+            block = block.title_bottom(Line::from(crate::t!("logs.loading")).right_aligned());
         }
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -557,7 +563,7 @@ impl Pane for LogsTab {
             let rows = (h as usize).saturating_sub(2);
             let start = scroll_into_view(0, p.sel, rows, p.items.len());
             let mut ls: Vec<Line> = if p.loading {
-                vec![Line::from(" 読み込み中…")]
+                vec![Line::from(crate::t!("logs.loading_2"))]
             } else {
                 p.items
                     .iter()
@@ -581,10 +587,11 @@ impl Pane for LogsTab {
                     .collect()
             };
             if !p.loading && p.items.is_empty() {
-                ls = vec![Line::from(" ログファイルがありません")];
+                ls = vec![Line::from(crate::t!("logs.no_log_files_2"))];
             }
             f.render_widget(
-                Paragraph::new(ls).block(Block::bordered().title(" ファイル選択 (新しい順) ")),
+                Paragraph::new(ls)
+                    .block(Block::bordered().title(crate::t!("logs.pick_a_file_newest"))),
                 popup,
             );
         }

@@ -636,15 +636,15 @@ pub fn validate(def: Option<&KeyDef>, input: &str) -> Result<String, String> {
         Ty::Bool => match input.trim().to_ascii_lowercase().as_str() {
             "true" => Ok("true".into()),
             "false" => Ok("false".into()),
-            _ => Err("true か false を指定してください".into()),
+            _ => Err(crate::t!("props.expect_bool")),
         },
         Ty::Int { min, max } => {
             let n: i64 = input
                 .trim()
                 .parse()
-                .map_err(|_| "整数を指定してください".to_string())?;
+                .map_err(|_| crate::t!("props.expect_int"))?;
             if n < min || n > max {
-                return Err(format!("{min} から {max} の範囲で指定してください"));
+                return Err(crate::t!("props.expect_range", min = min, max = max));
             }
             Ok(n.to_string())
         }
@@ -653,10 +653,7 @@ pub fn validate(def: Option<&KeyDef>, input: &str) -> Result<String, String> {
             if let Some(o) = opts.iter().find(|o| o.eq_ignore_ascii_case(v)) {
                 Ok((*o).to_string())
             } else {
-                Err(format!(
-                    "次のいずれかを指定してください: {}",
-                    opts.join(", ")
-                ))
+                Err(crate::t!("props.expect_one_of", list = opts.join(", ")))
             }
         }
     }
@@ -665,15 +662,15 @@ pub fn validate(def: Option<&KeyDef>, input: &str) -> Result<String, String> {
 /// 型の説明 (下部の説明欄用)。
 pub fn ty_label(ty: Ty) -> String {
     match ty {
-        Ty::Bool => "真偽値 (true / false)".into(),
+        Ty::Bool => crate::t!("props.ty_bool"),
         Ty::Int { min, max } => {
             if max == i64::MAX || max >= 2_147_483_647 {
-                format!("整数 ({min} 以上)")
+                crate::t!("props.ty_int_min", min = min)
             } else {
-                format!("整数 ({min} - {max})")
+                crate::t!("props.ty_int_range", min = min, max = max)
             }
         }
-        Ty::Enum(o) => format!("選択 ({})", o.join(" / ")),
-        Ty::Str => "文字列".into(),
+        Ty::Enum(o) => crate::t!("props.ty_choice", list = o.join(" / ")),
+        Ty::Str => crate::t!("props.ty_str"),
     }
 }

@@ -90,7 +90,7 @@ fn f_cycles_in_documented_order_and_title_shows_it() {
         assert_eq!(app.filter, Filter::parse(name).unwrap(), "step {i}");
         let out = compact(&render(&mut app, 120, 15));
         assert!(
-            out.contains(&compact(app.filter.label())),
+            out.contains(&compact(&app.filter.label())),
             "title must show filter label {:?}:\n{out}",
             app.filter.label()
         );
@@ -107,7 +107,7 @@ fn sort_title_and_s_cycle() {
         keys(&mut app, "s");
         seen.push(app.sort);
         let out = compact(&render(&mut app, 120, 15));
-        assert!(out.contains(&compact(app.sort.label())), "{out}");
+        assert!(out.contains(&compact(&app.sort.label())), "{out}");
     }
     assert_eq!(seen[4], seen[0].next().next().next().next());
     assert_eq!(seen[4], start, "4 sorts cycle back");

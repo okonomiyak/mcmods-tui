@@ -14,7 +14,7 @@ use crate::server::players::{
     offline_uuid, op_permission_level, prop_bool, usercache_lookup, valid_player_name,
 };
 
-pub const RUNNING_PROMPT: &str = "サーバー起動中: サーバーが変更を上書きする可能性があります (確実なのは v6 のコンソール)。続けますか? (y/n)";
+pub const RUNNING_PROMPT: &str = "サーバー起動中: コンソール / RCON が使えるときは変更をコマンドとして送ります。このファイル書き込みは送信手段がないときの代替で、サーバーが変更を上書きする可能性があります。続けますか? (y/n)";
 
 #[derive(Debug)]
 pub enum PlayersMsg {
@@ -135,14 +135,16 @@ impl PlayersTab {
     fn via_command(&mut self, kind: ListKind, change: &Change, out: &mut Out) {
         match command_for(kind, change) {
             Some(cmd) => {
-                out.info(format!("コマンドを送信しました: {cmd}"));
+                out.info(crate::i18n::tr_args(
+                    "players.command_sent",
+                    &[("cmd", (cmd).to_string())],
+                ));
                 out.effects.push(ShellEffect::Send { lines: vec![cmd] });
                 // サーバーがファイルを書き換えるのを少し待ってから読み直す
-                self.reload_at = Some(std::time::Instant::now() + std::time::Duration::from_millis(1500));
+                self.reload_at =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(1500));
             }
-            None => out.error(
-                "OP の権限レベル / bypass はコマンドでは変更できません。サーバーを停止してから変更してください",
-            ),
+            None => out.error(crate::t!("players.op_level_bypass_cannot")),
         }
     }
 
@@ -166,7 +168,7 @@ impl PlayersTab {
         }
         if out.running && !confirmed {
             self.confirm = Some(Confirm {
-                prompt: RUNNING_PROMPT.to_string(),
+                prompt: crate::t!("players.the_server_is_running").to_string(),
                 kind,
                 change,
             });
@@ -201,14 +203,17 @@ impl PlayersTab {
                 };
                 if !ok {
                     out.error(if kind == ListKind::IpBans {
-                        "IP アドレスが不正です"
+                        crate::t!("players.invalid_ip_address")
                     } else {
-                        "プレイヤー名が不正です (英数字と _ の 1〜16 文字)"
+                        crate::t!("players.invalid_player_name_1")
                     });
                     return;
                 }
                 if self.list(kind).is_some_and(|l| l.position(&name).is_some()) {
-                    out.error(format!("{name} は既に登録されています"));
+                    out.error(crate::i18n::tr_args(
+                        "players.is_already_listed",
+                        &[("name", (name).to_string())],
+                    ));
                     return;
                 }
                 if matches!(kind, ListKind::Bans | ListKind::IpBans) {
@@ -263,7 +268,7 @@ impl PlayersTab {
                 base: self.mojang_base.clone(),
             });
             self.lookup = Some(add);
-            out.info("UUID を問い合わせています…");
+            out.info(crate::t!("players.looking_up_the_uuid"));
         } else {
             let uuid = offline_uuid(&add.name);
             let name = add.name.clone();
@@ -286,7 +291,7 @@ impl PlayersTab {
         };
         match msg {
             PlayersMsg::Lookup(Ok(Some((uuid, name)))) => self.finish_add(&add, &uuid, &name, out),
-            PlayersMsg::Lookup(Ok(None)) => out.error("プレイヤーが見つかりません"),
+            PlayersMsg::Lookup(Ok(None)) => out.error(crate::t!("players.player_not_found")),
             PlayersMsg::Lookup(Err(e)) => out.error(e),
         }
     }
@@ -295,7 +300,7 @@ impl PlayersTab {
         match key.code {
             KeyCode::Esc => {
                 self.prompt = None;
-                out.info("キャンセルしました");
+                out.info(crate::t!("app.cancelled"));
             }
             KeyCode::Enter => self.submit_prompt(out),
             KeyCode::Backspace => {
@@ -385,7 +390,7 @@ impl Pane for PlayersTab {
             if matches!(key.code, KeyCode::Char('y' | 'Y')) {
                 self.commit(c.kind, c.change, true, out);
             } else {
-                out.info("キャンセルしました");
+                out.info(crate::t!("app.cancelled"));
             }
             return;
         }
@@ -403,9 +408,9 @@ impl Pane for PlayersTab {
             KeyCode::Char(']') => self.set_kind(true),
             KeyCode::Char('a') if !ctrl => {
                 if self.lookup.is_some() {
-                    out.error("UUID を問い合わせ中です");
+                    out.error(crate::t!("players.a_uuid_lookup_is"));
                 } else if self.lists.get(i).is_some_and(|r| r.is_err()) {
-                    out.error("ファイルを読めないため追加できません");
+                    out.error(crate::t!("players.cannot_add_the_file"));
                 } else {
                     self.start_add();
                 }
@@ -413,7 +418,7 @@ impl Pane for PlayersTab {
             KeyCode::Char('r') if !ctrl => {
                 let dir = out.dir.clone();
                 self.reload(&dir);
-                out.info("再読み込みしました");
+                out.info(crate::t!("players.reloaded"));
             }
             KeyCode::Enter if kind == ListKind::Ops => {
                 if let Some(name) = self.cur_key() {
@@ -437,11 +442,14 @@ impl Pane for PlayersTab {
                     self.pending_d = true;
                 } else if let Some(name) = self.cur_key() {
                     let prompt = if out.running && !out.sender.available() {
-                        RUNNING_PROMPT.to_string()
+                        crate::t!("players.the_server_is_running").to_string()
                     } else {
-                        format!(
-                            "{name} を {} から削除します。よろしいですか? (y/n)",
-                            kind.label()
+                        crate::i18n::tr_args(
+                            "players.remove_from_are_you",
+                            &[
+                                ("name", (name).to_string()),
+                                ("0", (kind.label()).to_string()),
+                            ],
                         )
                     };
                     self.confirm = Some(Confirm {
@@ -486,15 +494,18 @@ impl Pane for PlayersTab {
         }
         if let Some(p) = &self.prompt {
             let label = match (&p.stage, self.kind) {
-                (Stage::Reason { .. }, _) => "理由 (空で省略)",
-                (_, ListKind::IpBans) => "IP アドレス",
-                _ => "プレイヤー名",
+                (Stage::Reason { .. }, _) => crate::t!("players.reason_empty_to_skip"),
+                (_, ListKind::IpBans) => crate::t!("players.ip_address"),
+                _ => crate::t!("players.player_name"),
             };
-            return format!("{label}: {}  (Enter:決定 Esc:取消)", p.buf);
+            return crate::i18n::tr_args(
+                "players.enter_ok_esc_cancel",
+                &[("label", (label).to_string()), ("0", (p.buf).to_string())],
+            );
         }
         match self.kind {
-            ListKind::Ops => "a:追加 Enter:レベル p:人数制限無視 dd:削除 []:リスト切替".into(),
-            _ => "a:追加 dd:削除 []:リスト切替 r:再読込".into(),
+            ListKind::Ops => crate::t!("players.add_level_bypass_limit"),
+            _ => crate::t!("players.add_delete_switch_list"),
         }
     }
 
@@ -507,20 +518,14 @@ impl Pane for PlayersTab {
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "プレイヤータブ",
-            "  [ / ]                ホワイトリスト / OP / BAN / IP BAN を切り替え",
-            "  j / k / gg / G       移動",
-            "  a                    追加 (プレイヤー名または IP。BAN は理由も入力)",
-            "                       UUID は usercache.json → (online-mode=true なら) Mojang API → (false なら) オフライン UUID",
-            "  Enter                (OP) 権限レベルを 1→2→3→4→1 と切り替え",
-            "  p                    (OP) bypassesPlayerLimit を切り替え",
-            "  dd                   削除 (確認あり)",
-            "  r                    ファイルを読み直す",
-            "  書き込みごとに元のファイルを <ファイル>.bak へ退避 (初回のみ)。起動中 (推定) は確認します",
-            "  起動中でコマンドを送れるとき (サーバータブの送信先が 標準入力 / RCON) は、ファイルではなくコマンドで変更:",
-            "    whitelist add/remove, op/deop, ban, pardon, ban-ip, pardon-ip (権限レベル / bypass は停止中のみ)",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("players.players_tab"),
+            crate::t!("players.add_a_player_name"),
+            crate::t!("players.uuid_usercache_json_online"),
+            crate::t!("players.the_original_file_is"),
+            crate::t!("players.while_the_server_is"),
+            crate::t!("players.whitelist_add_remove_op"),
         ]
     }
 
@@ -552,7 +557,7 @@ impl Pane for PlayersTab {
         match self.lists.get(i) {
             Some(Err(e)) => block = block.title_bottom(format!(" {e} ")),
             Some(Ok(l)) if !l.exists => {
-                block = block.title_bottom(" ファイルがありません (追加すると作成) ")
+                block = block.title_bottom(crate::t!("players.no_file_created_when"))
             }
             _ => {}
         }
@@ -560,13 +565,18 @@ impl Pane for PlayersTab {
         self.rows = rows_n;
         let entries: Vec<_> = self.entries(self.kind).to_vec();
         self.tops[i] = scroll_into_view(self.tops[i], self.cursors[i], rows_n, entries.len());
-        let (header, widths): (Vec<&str>, Vec<Constraint>) = match self.kind {
+        let (header, widths): (Vec<String>, Vec<Constraint>) = match self.kind {
             ListKind::Whitelist => (
-                vec!["名前", "UUID"],
+                vec![crate::t!("ui.name"), "UUID".to_string()],
                 vec![Constraint::Length(18), Constraint::Fill(1)],
             ),
             ListKind::Ops => (
-                vec!["名前", "レベル", "人数制限無視", "UUID"],
+                vec![
+                    crate::t!("ui.name"),
+                    crate::t!("players.level"),
+                    crate::t!("players.bypass_limit"),
+                    "UUID".to_string(),
+                ],
                 vec![
                     Constraint::Length(18),
                     Constraint::Length(8),
@@ -575,7 +585,13 @@ impl Pane for PlayersTab {
                 ],
             ),
             ListKind::Bans => (
-                vec!["名前", "理由", "期限", "実行者", "日時"],
+                vec![
+                    crate::t!("ui.name"),
+                    crate::t!("players.reason"),
+                    crate::t!("players.expires"),
+                    crate::t!("players.source"),
+                    crate::t!("players.created"),
+                ],
                 vec![
                     Constraint::Length(18),
                     Constraint::Fill(1),
@@ -585,7 +601,13 @@ impl Pane for PlayersTab {
                 ],
             ),
             ListKind::IpBans => (
-                vec!["IP", "理由", "期限", "実行者", "日時"],
+                vec![
+                    "IP".to_string(),
+                    crate::t!("players.reason"),
+                    crate::t!("players.expires"),
+                    crate::t!("players.source"),
+                    crate::t!("players.created"),
+                ],
                 vec![
                     Constraint::Length(40),
                     Constraint::Fill(1),
@@ -607,9 +629,9 @@ impl Pane for PlayersTab {
                         s(e, "name"),
                         s(e, "level"),
                         if e.get("bypassesPlayerLimit").and_then(|v| v.as_bool()) == Some(true) {
-                            "はい".into()
+                            crate::t!("ui.yes")
                         } else {
-                            "いいえ".into()
+                            crate::t!("players.no")
                         },
                         s(e, "uuid"),
                     ],

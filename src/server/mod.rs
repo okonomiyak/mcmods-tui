@@ -41,19 +41,19 @@ pub enum ServerKind {
 }
 
 impl ServerKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ServerKind::Vanilla => "Vanilla",
-            ServerKind::Paper => "Paper",
-            ServerKind::Spigot => "Spigot",
-            ServerKind::Bukkit => "Bukkit",
-            ServerKind::Purpur => "Purpur",
-            ServerKind::Folia => "Folia",
-            ServerKind::Fabric => "Fabric",
-            ServerKind::Quilt => "Quilt",
-            ServerKind::Forge => "Forge",
-            ServerKind::NeoForge => "NeoForge",
-            ServerKind::Unknown => "不明",
+            ServerKind::Vanilla => "Vanilla".to_string(),
+            ServerKind::Paper => "Paper".to_string(),
+            ServerKind::Spigot => "Spigot".to_string(),
+            ServerKind::Bukkit => "Bukkit".to_string(),
+            ServerKind::Purpur => "Purpur".to_string(),
+            ServerKind::Folia => "Folia".to_string(),
+            ServerKind::Fabric => "Fabric".to_string(),
+            ServerKind::Quilt => "Quilt".to_string(),
+            ServerKind::Forge => "Forge".to_string(),
+            ServerKind::NeoForge => "NeoForge".to_string(),
+            ServerKind::Unknown => crate::t!("overview.unknown"),
         }
     }
 

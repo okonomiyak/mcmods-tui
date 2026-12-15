@@ -4,6 +4,10 @@
 
 use std::path::PathBuf;
 
+mod keys;
+mod luacfg;
+pub use keys::{Popup, expand_template};
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::{App, Effect, Mode, Options};
@@ -14,8 +18,8 @@ use crate::tabs::config::ConfigTab;
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
 use crate::tabs::players::PlayersTab;
-use crate::tabs::server::{QUIT_PROMPT, ServerMsg, ServerTab};
-use crate::tabs::settings::{E37, SettingsTab};
+use crate::tabs::server::{ServerMsg, ServerTab};
+use crate::tabs::settings::SettingsTab;
 use crate::tabs::worlds::WorldsTab;
 use crate::tabs::{DrawCtx, Out, Pane, Sender, ShellEffect, TabId};
 
@@ -101,6 +105,19 @@ pub struct Shell {
     pub prefix: Option<char>,
     pub message: Option<ShellMessage>,
     pub tick: u64,
+    /// 有効なキーマップとキー列エンジン。
+    pub km: crate::keymap::Keymap,
+    pub engine: crate::keymap::KeyEngine,
+    /// `:keymaps` `:messages` のポップアップ。
+    pub popup: Option<Popup>,
+    /// 最近のメッセージ (`:messages`)。
+    pub messages: Vec<(String, bool)>,
+    /// Lua 設定 (読み込み後に作られる)。
+    pub lua: Option<crate::lua::LuaHost>,
+    pub lua_path: Option<PathBuf>,
+    pub lua_explicit: bool,
+    /// 言語を他のスレッドの既定にもする (main だけが立てる)。
+    pub lang_global: bool,
 }
 
 impl Shell {
@@ -163,6 +180,14 @@ impl Shell {
             prefix: None,
             message: None,
             tick: 0,
+            km: crate::keymap::Keymap::defaults(),
+            engine: crate::keymap::KeyEngine::default(),
+            popup: None,
+            messages: Vec::new(),
+            lua: None,
+            lua_path: None,
+            lua_explicit: false,
+            lang_global: false,
         }
     }
 
@@ -200,7 +225,7 @@ impl Shell {
     }
 
     /// `Send` を送り先に応じた副作用へ置き換える。
-    fn route(&mut self, effects: Vec<ShellEffect>) -> Vec<ShellEffect> {
+    pub(crate) fn route(&mut self, effects: Vec<ShellEffect>) -> Vec<ShellEffect> {
         let mut v = Vec::with_capacity(effects.len());
         for e in effects {
             match e {
@@ -213,9 +238,9 @@ impl Shell {
                             password,
                             lines,
                         }),
-                        None => self.set_message(crate::tabs::server::NO_SENDER, true),
+                        None => self.set_message(crate::t!("server.no_way_to_send"), true),
                     },
-                    Sender::None => self.set_message(crate::tabs::server::NO_SENDER, true),
+                    Sender::None => self.set_message(crate::t!("server.no_way_to_send"), true),
                 },
                 e => v.push(e),
             }
@@ -252,7 +277,7 @@ impl Shell {
             java_warning: self.srv.java_warning(),
             mod_counts: self.mods.counts(),
             mods_missing: self.mods_missing,
-            mods_loaded: !self.mods.progress.starts_with("読み込み中"),
+            mods_loaded: !self.mods.progress.starts_with(&crate::t!("shell.loading")),
             plugin_counts: self.tabs.contains(&TabId::Plugins).then(|| {
                 if self.plugins_missing {
                     None
@@ -322,6 +347,7 @@ impl Shell {
 
     fn apply_out(&mut self, out: Out) -> Vec<ShellEffect> {
         if let Some((t, e)) = out.message {
+            self.log_message(t.clone(), e);
             self.set_message(t, e);
         }
         self.route(out.effects)
@@ -337,6 +363,7 @@ impl Shell {
         self.active = idx;
         self.count = None;
         self.prefix = None;
+        self.engine.reset();
         self.input = None;
         self.message = None;
         let mut out = self.out();
@@ -374,14 +401,14 @@ impl Shell {
         };
         let num = |a: &str| a.parse::<usize>().ok().filter(|n| *n >= 1);
         let bad = |s: &mut Self| {
-            s.set_message("E474: 引数が不正です (タブ番号は 1 以上)", true);
+            s.set_message(crate::t!("shell.e474_invalid_argument_tab"), true);
             Vec::new()
         };
         Some(match name {
             "tab" => match num(arg) {
                 Some(n) => self.goto_tab(n - 1),
                 None if arg.is_empty() => {
-                    self.set_message("E471: 引数が必要です (:tab N)", true);
+                    self.set_message(crate::t!("shell.e471_argument_required_tab"), true);
                     Vec::new()
                 }
                 None => bad(self),
@@ -421,16 +448,13 @@ impl Shell {
 
     fn try_quit(&mut self) {
         if self.settings_dirty() {
-            self.set_message(E37, true);
+            self.set_message(crate::t!("settings.e37_no_write_since"), true);
         } else if self.srv.alive() {
             if self.srv.stopping() {
-                self.set_message(
-                    "サーバーの停止を待っています (サーバータブの :kill で強制終了できます)",
-                    false,
-                );
+                self.set_message(crate::t!("shell.waiting_for_the_server"), false);
             } else {
                 self.quit_confirm = true;
-                self.set_message(QUIT_PROMPT, false);
+                self.set_message(crate::t!("server.the_server_is_running"), false);
             }
         } else {
             self.should_quit = true;
@@ -441,7 +465,7 @@ impl Shell {
     fn quit_confirm_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         self.quit_confirm = false;
         if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
-            self.set_message("キャンセルしました", false);
+            self.set_message(crate::t!("app.cancelled"), false);
             return Vec::new();
         }
         let mut out = self.out();
@@ -465,6 +489,18 @@ impl Shell {
             return None;
         }
         match cmd {
+            "source" | "so" => {
+                self.source();
+                Some(Vec::new())
+            }
+            "keymaps" => {
+                self.show_keymaps();
+                Some(Vec::new())
+            }
+            "messages" | "mes" => {
+                self.show_messages();
+                Some(Vec::new())
+            }
             "q" | "quit" | "qa" | "qall" => {
                 self.try_quit();
                 Some(Vec::new())
@@ -611,10 +647,8 @@ impl Shell {
 
     // ---------- キー ----------
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
-        if self.quit_confirm {
-            return self.quit_confirm_key(key);
-        }
+    /// 従来のハンドラへ 1 キー渡す (キーマップを通した後の実処理)。
+    pub(crate) fn legacy_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         let id = self.active_tab();
         if self.is_list_tab(id) {
             self.list_key(id, key)
@@ -692,8 +726,13 @@ impl Shell {
                     } else {
                         "mods"
                     };
-                    self.list_app(id)
-                        .set_message(format!("{name} フォルダがありません"), true);
+                    self.list_app(id).set_message(
+                        crate::i18n::tr_args(
+                            "shell.the_folder_does_not",
+                            &[("name", (name).to_string())],
+                        ),
+                        true,
+                    );
                 }
             } else {
                 effects.push(Self::wrap_effect(id, e));
@@ -889,7 +928,10 @@ impl Shell {
                 }
                 let handled = self.pane_mut(id).is_some_and(|p| p.command(&cmd, &mut out));
                 if !handled {
-                    out.error(format!("E492: 不明なコマンド: {cmd}"));
+                    out.error(crate::i18n::tr_args(
+                        "app.e492_not_an_editor",
+                        &[("cmd", (cmd).to_string())],
+                    ));
                 }
                 self.apply_out(out)
             }

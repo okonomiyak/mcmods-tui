@@ -31,17 +31,17 @@ pub enum TabId {
 }
 
 impl TabId {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            TabId::Overview => "概要",
-            TabId::Mods => "MOD",
-            TabId::Plugins => "プラグイン",
-            TabId::Settings => "設定",
-            TabId::Logs => "ログ",
-            TabId::Worlds => "ワールド",
-            TabId::Players => "プレイヤー",
-            TabId::Config => "コンフィグ",
-            TabId::Server => "サーバー",
+            TabId::Overview => crate::t!("tab.overview"),
+            TabId::Mods => "MOD".to_string(),
+            TabId::Plugins => crate::t!("tab.plugins"),
+            TabId::Settings => crate::t!("tab.settings"),
+            TabId::Logs => crate::t!("tab.logs"),
+            TabId::Worlds => crate::t!("tab.worlds"),
+            TabId::Players => crate::t!("tab.players"),
+            TabId::Config => crate::t!("tab.config"),
+            TabId::Server => crate::t!("tab.server"),
         }
     }
 }
@@ -211,7 +211,7 @@ pub trait Pane {
     fn ruler(&self) -> String {
         String::new()
     }
-    fn help_lines(&self) -> &'static [&'static str];
+    fn help_lines(&self) -> Vec<String>;
     fn draw(&mut self, f: &mut Frame, area: Rect, ctx: &DrawCtx);
 }
 

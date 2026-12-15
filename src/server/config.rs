@@ -178,7 +178,7 @@ pub struct FileView {
 /// バイト列を表示用の文字列にする。バイナリらしければ Err(理由)。
 pub fn decode(bytes: &[u8]) -> Result<String, String> {
     if bytes.contains(&0) {
-        return Err("バイナリファイルです (NUL バイトを含む)".into());
+        return Err(crate::t!("cfgfile.binary_file_contains_nul"));
     }
     match std::str::from_utf8(bytes) {
         Ok(s) => Ok(s.to_string()),
@@ -188,7 +188,7 @@ pub fn decode(bytes: &[u8]) -> Result<String, String> {
             let bad = s.chars().filter(|&c| c == '\u{FFFD}').count();
             // 少しの不正バイトは許す (Latin-1 混じりのコメントなど)
             if bad * 50 > total {
-                Err("テキストとして読めません (UTF-8 ではない)".into())
+                Err(crate::t!("cfgfile.cannot_read_as_text"))
             } else {
                 Ok(s)
             }
@@ -223,9 +223,9 @@ pub fn load_file(path: &Path) -> Result<FileView, String> {
     let size = md.len();
     let modified = md.modified().ok();
     let content = if size > MAX_VIEW_BYTES {
-        Content::Skipped(format!(
-            "大きすぎるため表示しません ({} > 2 MB)",
-            crate::server::fmt_size(size)
+        Content::Skipped(crate::i18n::tr_args(
+            "cfgfile.too_large_to_show",
+            &[("0", (crate::server::fmt_size(size)).to_string())],
         ))
     } else {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
@@ -613,17 +613,28 @@ pub fn split_command(s: &str) -> Vec<String> {
 pub fn run_editor(command: &str, path: &Path) -> Result<(), String> {
     let parts = split_command(command);
     let Some((prog, args)) = parts.split_first() else {
-        return Err("エディタが指定されていません".into());
+        return Err(crate::t!("cfgfile.no_editor_specified"));
     };
     let status = std::process::Command::new(prog)
         .args(args)
         .arg(path)
         .status()
-        .map_err(|e| format!("エディタを起動できません ({prog}): {e}"))?;
+        .map_err(|e| {
+            crate::i18n::tr_args(
+                "cfgfile.cannot_start_the_editor",
+                &[("prog", (prog).to_string()), ("e", (e).to_string())],
+            )
+        })?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("エディタが異常終了しました ({prog}: {status})"))
+        Err(crate::i18n::tr_args(
+            "cfgfile.the_editor_exited_abnormally",
+            &[
+                ("prog", (prog).to_string()),
+                ("status", (status).to_string()),
+            ],
+        ))
     }
 }
 

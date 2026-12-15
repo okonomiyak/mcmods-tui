@@ -49,6 +49,12 @@ struct Cli {
     /// --export の出力先 (省略時は標準出力)
     #[arg(long, requires = "export")]
     output: Option<PathBuf>,
+    /// Lua 設定ファイル (省略時は $XDG_CONFIG_HOME/mcsrv-tui/init.lua。サーバーのフォルダからは読みません)
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// キーマップのコンテキストとアクションの一覧を表示して終了する
+    #[arg(long)]
+    list_actions: bool,
 }
 
 /// プラグイン一覧宛てのイベントは包んで送る。
@@ -73,10 +79,17 @@ fn spawn_scan(dir: PathBuf, generation: u64, plugin: bool, tx: UnboundedSender<A
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.list_actions {
+        print!("{}", mcsrv_tui::keymap::list_actions_text());
+        return Ok(());
+    }
     if !cli.dir.is_dir() {
         bail!(
-            "{} はフォルダではありません (サーバーのフォルダか mods フォルダを指定してください)",
-            cli.dir.display()
+            "{}",
+            mcsrv_tui::i18n::tr_args(
+                "main.is_not_a_folder",
+                &[("0", (cli.dir.display()).to_string())]
+            )
         );
     }
     let mode = classify(&cli.dir);
@@ -106,6 +119,12 @@ async fn main() -> Result<()> {
             offline: cli.offline,
         },
     );
+
+    shell.lang_global = true;
+    match &cli.config {
+        Some(p) => shell.load_config(Some(p.clone()), true),
+        None => shell.load_config(mcsrv_tui::lua::system_config_path(), false),
+    }
 
     let mut terminal = ratatui::init();
     let result = run(
@@ -210,7 +229,10 @@ async fn run(
     // このTUIが起動したサーバーが残っていたら、止めてから終わる (孤児プロセスを残さない)
     tasks.procs.shutdown(&mut |left| {
         shell.set_message(
-            format!("サーバーの停止を待っています… (あと {left} 秒)"),
+            mcsrv_tui::i18n::tr_args(
+                "main.waiting_for_the_server",
+                &[("left", (left).to_string())],
+            ),
             false,
         );
         let _ = terminal.draw(|f| ui::draw_shell(f, shell));
@@ -224,14 +246,14 @@ async fn run(
     if shell.mods.updating
         && let Some(t) = tasks.mods.update.take()
     {
-        shell.mods.progress = "更新の完了を待っています…".into();
+        shell.mods.progress = mcsrv_tui::t!("main.waiting_for_the_update");
         terminal.draw(|f| ui::draw_shell(f, shell))?;
         let _ = t.await;
     }
     if shell.plugins.updating
         && let Some(t) = tasks.plugins.update.take()
     {
-        shell.plugins.progress = "更新の完了を待っています…".into();
+        shell.plugins.progress = mcsrv_tui::t!("main.waiting_for_the_update");
         terminal.draw(|f| ui::draw_shell(f, shell))?;
         let _ = t.await;
     }
@@ -250,7 +272,10 @@ fn run_editor_suspended(
     gate.pause();
     let res = match ratatui::try_restore() {
         Ok(()) => mcsrv_tui::server::config::run_editor(&command, path),
-        Err(e) => Err(format!("端末を戻せません: {e}")),
+        Err(e) => Err(mcsrv_tui::i18n::tr_args(
+            "main.cannot_restore_the_terminal",
+            &[("e", (e).to_string())],
+        )),
     };
     match ratatui::try_init() {
         Ok(t) => *terminal = t,

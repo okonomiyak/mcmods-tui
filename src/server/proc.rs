@@ -76,7 +76,7 @@ impl ProcManager {
         if self.alive() {
             emit(ServerMsg::SpawnFailed {
                 run,
-                err: "既に起動しています".into(),
+                err: crate::t!("server.already_running"),
             });
             return;
         }
@@ -103,7 +103,10 @@ impl ProcManager {
             Err(e) => {
                 emit(ServerMsg::SpawnFailed {
                     run,
-                    err: format!("起動できません ({}): {e}", l.program),
+                    err: crate::i18n::tr_args(
+                        "proc.cannot_start",
+                        &[("0", (l.program).to_string()), ("e", (e).to_string())],
+                    ),
                 });
                 return;
             }
@@ -151,21 +154,22 @@ impl ProcManager {
     /// 標準入力へ 1 行ずつ書く。
     pub fn write(&self, lines: &[String]) -> Result<(), String> {
         let Some(r) = self.cur.as_ref().filter(|_| self.alive()) else {
-            return Err("サーバーは起動していません".into());
+            return Err(crate::t!("proc.the_server_is_not"));
         };
         let mut g = r
             .stdin
             .lock()
-            .map_err(|_| "stdin が使えません".to_string())?;
+            .map_err(|_| crate::t!("proc.stdin_is_unavailable").to_string())?;
         let Some(w) = g.as_mut() else {
-            return Err("標準入力が閉じています".into());
+            return Err(crate::t!("proc.stdin_is_closed"));
         };
         for l in lines {
             w.write_all(l.as_bytes())
                 .and_then(|_| w.write_all(b"\n"))
-                .map_err(|e| format!("送信できません: {e}"))?;
+                .map_err(|e| crate::i18n::tr_args("proc.cannot_send", &[("e", (e).to_string())]))?;
         }
-        w.flush().map_err(|e| format!("送信できません: {e}"))
+        w.flush()
+            .map_err(|e| crate::i18n::tr_args("proc.cannot_send", &[("e", (e).to_string())]))
     }
 
     /// プロセスグループごと強制終了する。
@@ -260,7 +264,12 @@ pub fn java_version(java: &str) -> Result<(u32, String), String> {
         .arg("-version")
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("{java} を実行できません: {e}"))?;
+        .map_err(|e| {
+            crate::i18n::tr_args(
+                "proc.cannot_run",
+                &[("java", (java).to_string()), ("e", (e).to_string())],
+            )
+        })?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stderr),
@@ -269,7 +278,7 @@ pub fn java_version(java: &str) -> Result<(u32, String), String> {
     let first = text.lines().next().unwrap_or("").trim().to_string();
     parse_java_major(&text)
         .map(|m| (m, first))
-        .ok_or_else(|| "Java のバージョンを読み取れません".to_string())
+        .ok_or_else(|| crate::t!("proc.cannot_read_the_java").to_string())
 }
 
 #[cfg(unix)]

@@ -174,8 +174,12 @@ pub fn write_export(
         .map(String::from)
         .unwrap_or_else(|| fmt.default_path());
     let path = expand_tilde(&shown);
-    std::fs::write(&path, render(entries, fmt))
-        .with_context(|| format!("{} に書き込めません", path.display()))?;
+    std::fs::write(&path, render(entries, fmt)).with_context(|| {
+        crate::i18n::tr_args(
+            "export.cannot_write_to",
+            &[("0", (path.display()).to_string())],
+        )
+    })?;
     Ok((entries.len(), shown))
 }
 
@@ -188,12 +192,18 @@ pub async fn run_cli(
     output: Option<&Path>,
 ) -> Result<()> {
     if !dir.is_dir() {
-        bail!("{} はフォルダではありません", dir.display());
+        bail!(
+            "{}",
+            crate::i18n::tr_args(
+                "export.is_not_a_folder",
+                &[("0", (dir.display()).to_string())]
+            )
+        );
     }
     let d = dir.to_path_buf();
     let entries = tokio::task::spawn_blocking(move || crate::mods::scan_dir(&d))
         .await
-        .context("走査タスクが異常終了しました")??;
+        .context(crate::t!("export.the_scan_task_failed"))??;
     let mut app = App::new(
         dir.to_path_buf(),
         cfg.mc_version.clone(),
@@ -227,14 +237,17 @@ pub async fn run_cli(
     let visible = app.visible_entries();
     let text = render(&visible, fmt);
     match output {
-        Some(p) => {
-            std::fs::write(p, text).with_context(|| format!("{} に書き込めません", p.display()))?
-        }
+        Some(p) => std::fs::write(p, text).with_context(|| {
+            crate::i18n::tr_args(
+                "export.cannot_write_to",
+                &[("0", (p.display()).to_string())],
+            )
+        })?,
         None => {
             use std::io::Write;
             std::io::stdout()
                 .write_all(text.as_bytes())
-                .context("標準出力に書き込めません")?;
+                .context(crate::t!("export.cannot_write_to_stdout"))?;
         }
     }
     Ok(())

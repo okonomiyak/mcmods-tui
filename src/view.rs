@@ -24,14 +24,14 @@ impl Filter {
         Filter::ClientOnly,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Filter::All => "全て",
-            Filter::Updates => "更新あり",
-            Filter::Disabled => "無効",
-            Filter::NotFound => "未発見",
-            Filter::MissingDeps => "依存不足",
-            Filter::ClientOnly => "クライアント専用",
+            Filter::All => crate::t!("view.all"),
+            Filter::Updates => crate::t!("view.has_update"),
+            Filter::Disabled => crate::t!("app.disabled"),
+            Filter::NotFound => crate::t!("view.not_found"),
+            Filter::MissingDeps => crate::t!("view.missing_deps"),
+            Filter::ClientOnly => crate::t!("ui.client_only"),
         }
     }
 
@@ -81,12 +81,12 @@ impl SortKey {
         SortKey::Source,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SortKey::Name => "名前",
-            SortKey::Status => "状態",
-            SortKey::Update => "更新",
-            SortKey::Source => "元",
+            SortKey::Name => crate::t!("ui.name"),
+            SortKey::Status => crate::t!("view.status"),
+            SortKey::Update => crate::t!("ui.update_2"),
+            SortKey::Source => crate::t!("ui.source"),
         }
     }
 

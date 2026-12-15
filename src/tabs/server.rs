@@ -77,11 +77,11 @@ pub enum Confirm {
 }
 
 impl Confirm {
-    fn prompt(&self) -> &'static str {
+    fn prompt(&self) -> String {
         match self {
-            Confirm::Eula => EULA_PROMPT,
-            Confirm::Stop => STOP_PROMPT,
-            Confirm::Kill => KILL_PROMPT,
+            Confirm::Eula => crate::t!("server.accept_the_eula_https"),
+            Confirm::Stop => crate::t!("server.stop_the_server_y"),
+            Confirm::Kill => crate::t!("server.force_kill_the_world"),
         }
     }
 }
@@ -347,7 +347,10 @@ impl ServerTab {
     pub fn java_text(&self) -> Option<String> {
         match self.java.as_ref()? {
             Ok((m, _)) => Some(format!("Java {m}")),
-            Err(e) => Some(format!("確認できません ({e})")),
+            Err(e) => Some(crate::i18n::tr_args(
+                "server.cannot_determine",
+                &[("e", (e).to_string())],
+            )),
         }
     }
 
@@ -444,7 +447,7 @@ impl ServerTab {
 
     fn request_start(&mut self, out: &mut Out) {
         if self.alive() {
-            out.error("既に起動しています");
+            out.error(crate::t!("server.already_running"));
             return;
         }
         self.resolve_launch();
@@ -464,9 +467,7 @@ impl ServerTab {
         let (level, port) = crate::server::overview::read_props_basics(&self.dir);
         let st = probe_status(&self.dir, &level, port);
         if st.running() {
-            out.error(
-                "サーバーが既に起動しているようです (ポート応答または session.lock)。二重起動はしません",
-            );
+            out.error(crate::t!("server.the_server_seems_to"));
             return;
         }
         self.do_start(l, out);
@@ -481,27 +482,30 @@ impl ServerTab {
         self.crash_baseline = latest_crash(&self.dir).map(|c| c.name);
         self.classifier = Classifier::default();
         self.follow = true;
-        self.push_sys(&format!("--- 起動: {} ---", l.display));
+        self.push_sys(&crate::i18n::tr_args(
+            "server.started",
+            &[("0", (l.display).to_string())],
+        ));
         self.cur = Some(l.clone());
         out.effects.push(ShellEffect::ServerStart {
             run: self.run,
             launch: Box::new(l),
         });
-        out.info("起動しています…");
+        out.info(crate::t!("server.starting"));
     }
 
     /// 停止を要求する (stop コマンドを標準入力へ)。
     pub fn begin_stop(&mut self, out: &mut Out) -> bool {
         let Some(c) = self.child.as_mut() else {
             if self.starting {
-                out.error("起動処理中です。少し待ってください");
+                out.error(crate::t!("server.starting_up_please_wait"));
             } else {
-                out.error("このTUIから起動したサーバーはありません");
+                out.error(crate::t!("server.no_server_was_started"));
             }
             return false;
         };
         if c.stop.is_some() {
-            out.info("既に停止を送信済みです");
+            out.info(crate::t!("server.a_stop_was_already"));
             return true;
         }
         let (cmd, timeout) = self
@@ -518,13 +522,16 @@ impl ServerTab {
             lines: vec![cmd.clone()],
         });
         self.push_plain(&format!("> {cmd}"), Style::new().fg(Color::LightCyan));
-        out.info(format!("停止しています… (最大 {timeout} 秒待ちます)"));
+        out.info(crate::i18n::tr_args(
+            "server.stopping_waits_up_to",
+            &[("timeout", (timeout).to_string())],
+        ));
         true
     }
 
     fn request_kill(&mut self, out: &mut Out) {
         if self.child.is_none() {
-            out.error("このTUIから起動したサーバーはありません");
+            out.error(crate::t!("server.no_server_was_started"));
         } else {
             self.confirm = Some(Confirm::Kill);
         }
@@ -533,7 +540,7 @@ impl ServerTab {
     fn crash_note(&self) -> String {
         match latest_crash(&self.dir) {
             Some(c) if self.crash_baseline.as_deref() != Some(c.name.as_str()) => {
-                format!(" / 新しいクラッシュレポート: {}", c.name)
+                crate::i18n::tr_args("server.new_crash_report", &[("0", (c.name).to_string())])
             }
             _ => String::new(),
         }
@@ -553,7 +560,10 @@ impl ServerTab {
                     started: Instant::now(),
                     stop: None,
                 });
-                out.info(format!("起動しました (PID {pid})"));
+                out.info(crate::i18n::tr_args(
+                    "server.started_pid",
+                    &[("pid", (pid).to_string())],
+                ));
             }
             ServerMsg::SpawnFailed { run, err } => {
                 if run != self.run {
@@ -575,25 +585,37 @@ impl ServerTab {
                 }
                 self.starting = false;
                 self.child = None;
-                let label = code.map_or("シグナルで終了".to_string(), |c| {
-                    format!("終了コード {c}")
+                let label = code.map_or(crate::t!("server.killed_by_signal").to_string(), |c| {
+                    crate::i18n::tr_args("server.exit_code", &[("c", (c).to_string())])
                 });
                 let style = if code == Some(0) {
                     Style::new().fg(Color::Cyan)
                 } else {
                     Style::new().fg(Color::Red)
                 };
-                self.push_plain(&format!("--- サーバーが終了しました ({label}) ---"), style);
+                self.push_plain(
+                    &crate::i18n::tr_args(
+                        "server.the_server_exited",
+                        &[("label", (label).to_string())],
+                    ),
+                    style,
+                );
                 if code == Some(0) {
-                    out.info(format!("サーバーが終了しました ({label})"));
+                    out.info(crate::i18n::tr_args(
+                        "server.the_server_exited_2",
+                        &[("label", (label).to_string())],
+                    ));
                     if std::mem::take(&mut self.restart) {
                         self.request_start(out);
                     }
                 } else {
                     let note = self.crash_note();
-                    out.error(format!("サーバーが異常終了しました ({label}){note}"));
+                    out.error(crate::i18n::tr_args(
+                        "server.the_server_exited_abnormally",
+                        &[("label", (label).to_string()), ("note", (note).to_string())],
+                    ));
                     if std::mem::take(&mut self.restart) {
-                        self.push_sys("--- 異常終了のため再起動を中止しました ---");
+                        self.push_sys(&crate::t!("server.restart_cancelled_because_of"));
                     }
                 }
             }
@@ -628,7 +650,10 @@ impl ServerTab {
                     }
                     Err(e) => {
                         self.push_plain(
-                            &format!("--- latest.log を読めません: {e} ---"),
+                            &crate::i18n::tr_args(
+                                "server.cannot_read_latest_log",
+                                &[("e", (e).to_string())],
+                            ),
                             Style::new().fg(Color::Red),
                         );
                     }
@@ -647,7 +672,7 @@ impl ServerTab {
                     }
                     Poll::Reset => {
                         self.tail_state = None;
-                        self.push_sys("--- latest.log が入れ替わりました。読み直します ---");
+                        self.push_sys(&crate::t!("server.latest_log_was_replaced"));
                         self.tail_gen += 1;
                         out.effects.push(ShellEffect::TailLoad {
                             generation: self.tail_gen,
@@ -669,8 +694,9 @@ impl ServerTab {
         {
             s.timed_out = true;
             let t = s.timeout;
-            out.error(format!(
-                "停止が {t} 秒以内に終わりませんでした。サーバータブで :kill (強制終了) できます"
+            out.error(crate::i18n::tr_args(
+                "server.the_stop_did_not",
+                &[("t", (t).to_string())],
             ));
         }
         self.sync_tail(out, active);
@@ -683,9 +709,7 @@ impl ServerTab {
             self.tail_gen += 1;
             self.tail_inflight = false;
             self.tail_state = None;
-            self.push_sys(
-                "--- 別のプロセスで起動中: logs/latest.log を表示します (読み取り専用) ---",
-            );
+            self.push_sys(&crate::t!("server.running_in_another_process"));
             out.effects.push(ShellEffect::TailLoad {
                 generation: self.tail_gen,
                 path: self.dir.join("logs").join("latest.log"),
@@ -695,7 +719,7 @@ impl ServerTab {
             self.tail_gen += 1;
             self.tail_state = None;
             self.tail_inflight = false;
-            self.push_sys("--- ログの追従を終了しました ---");
+            self.push_sys(&crate::t!("server.stopped_following_the_log"));
         } else if self.tail_active
             && active
             && !self.tail_inflight
@@ -721,7 +745,7 @@ impl ServerTab {
             self.history.push(line.clone());
         }
         match out.sender {
-            Sender::None => out.error(NO_SENDER),
+            Sender::None => out.error(crate::t!("server.no_way_to_send")),
             Sender::Child => {
                 self.push_plain(&format!("> {line}"), Style::new().fg(Color::LightCyan));
                 out.effects.push(ShellEffect::Send { lines: vec![line] });
@@ -786,16 +810,19 @@ impl ServerTab {
     fn confirm_key(&mut self, key: KeyEvent, out: &mut Out) {
         let Some(c) = self.confirm.take() else { return };
         if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
-            out.info("キャンセルしました");
+            out.info(crate::t!("app.cancelled"));
             return;
         }
         match c {
             Confirm::Eula => match accept_eula(&self.dir) {
                 Ok(()) => {
-                    out.info("eula.txt に eula=true を書き込みました");
+                    out.info(crate::t!("overview.wrote_eula_true_to"));
                     self.request_start(out);
                 }
-                Err(e) => out.error(format!("eula.txt を書き込めません: {e}")),
+                Err(e) => out.error(crate::i18n::tr_args(
+                    "overview.cannot_write_eula_txt",
+                    &[("e", (e).to_string())],
+                )),
             },
             Confirm::Stop => {
                 self.begin_stop(out);
@@ -803,8 +830,8 @@ impl ServerTab {
             Confirm::Kill => {
                 if self.child.is_some() {
                     out.effects.push(ShellEffect::ServerKill);
-                    self.push_sys("--- 強制終了しました ---");
-                    out.info("強制終了しています…");
+                    self.push_sys(&crate::t!("server.killed"));
+                    out.info(crate::t!("server.killing"));
                 }
             }
         }
@@ -831,27 +858,35 @@ impl ServerTab {
 
     fn state_title(&self) -> String {
         if self.starting {
-            return "起動処理中…".into();
+            return crate::t!("server.starting_2");
         }
         if let Some(c) = &self.child {
             if let Some(s) = &c.stop {
                 let left = s.timeout.saturating_sub(s.since.elapsed().as_secs());
                 return if s.timed_out {
-                    format!("停止待ちがタイムアウト (:kill で強制終了) PID {}", c.pid)
+                    crate::i18n::tr_args(
+                        "server.stop_timed_out_kill",
+                        &[("0", (c.pid).to_string())],
+                    )
                 } else {
-                    format!("停止中… あと {left} 秒 PID {}", c.pid)
+                    crate::i18n::tr_args(
+                        "server.stopping_s_left_pid",
+                        &[("left", (left).to_string()), ("0", (c.pid).to_string())],
+                    )
                 };
             }
-            return format!(
-                "起動中 PID {} 稼働 {}",
-                c.pid,
-                fmt_hms(c.started.elapsed().as_secs())
+            return crate::i18n::tr_args(
+                "server.running_pid_up",
+                &[
+                    ("0", (c.pid).to_string()),
+                    ("1", (fmt_hms(c.started.elapsed().as_secs())).to_string()),
+                ],
             );
         }
         if self.tail_active {
-            return "起動中 (別プロセス / ログ追従)".into();
+            return crate::t!("server.running_other_process_followin");
         }
-        "停止中".into()
+        crate::t!("overview.stopped")
     }
 }
 
@@ -889,7 +924,7 @@ impl Pane for ServerTab {
                 if self.child.is_some() {
                     self.confirm = Some(Confirm::Stop);
                 } else {
-                    out.error("このTUIから起動したサーバーはありません");
+                    out.error(crate::t!("server.no_server_was_started"));
                 }
             }
             KeyCode::Char('i') if !ctrl => {
@@ -897,7 +932,7 @@ impl Pane for ServerTab {
                     self.input = Some(String::new());
                     self.hist_pos = None;
                 } else {
-                    out.error(NO_SENDER);
+                    out.error(crate::t!("server.no_way_to_send"));
                 }
             }
             KeyCode::Char('0') => self.xoff = 0,
@@ -960,13 +995,16 @@ impl Pane for ServerTab {
                 self.cursor = i;
                 self.follow = false;
             }
-            None => out.error(format!("E486: パターンが見つかりません: {pat}")),
+            None => out.error(crate::i18n::tr_args(
+                "app.e486_pattern_not_found",
+                &[("pat", (pat).to_string())],
+            )),
         }
     }
 
     fn search_next(&mut self, reverse: bool, count: usize, out: &mut Out) {
         let Some(p) = self.search.clone() else {
-            out.error("E35: 直前の検索パターンがありません");
+            out.error(crate::t!("config.e35_no_previous_search"));
             return;
         };
         for _ in 0..count.max(1) {
@@ -997,12 +1035,12 @@ impl Pane for ServerTab {
 
     fn hint(&self) -> String {
         if let Some(c) = &self.confirm {
-            return c.prompt().into();
+            return c.prompt();
         }
         if self.input.is_some() {
-            return "入力中: Enter:送信 Esc:戻る ↑/↓:履歴 Ctrl-u:消去".into();
+            return crate::t!("server.typing_enter_send_esc");
         }
-        "S:起動 X:停止 i:入力 /:検索 G:追従 :stop :kill :restart :startcmd :h ヘルプ".into()
+        crate::t!("server.start_stop_input_search")
     }
 
     fn ruler(&self) -> String {
@@ -1013,26 +1051,24 @@ impl Pane for ServerTab {
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "サーバータブ (起動・停止・コンソール)",
-            "  S / :start           起動 (EULA 未同意なら確認。二重起動はしません)",
-            "  X                    停止 (確認あり) / :stop は確認なし。stop コマンドを送り、時間切れまで待つ",
-            "  :kill                強制終了 (確認あり。ワールドが壊れる可能性)",
-            "  :restart             停止して、正常終了したら起動",
-            "  :startcmd            起動コマンドと、その決まり方を表示",
-            "  i                    コマンド入力 (Enter 送信 / Esc 戻る / ↑↓ 履歴)",
-            "  j / k / gg / G       移動 (G は末尾へ + 追従) / Ctrl-d / Ctrl-u",
-            "  / ? n N              コンソール内の検索 / zh zl 横スクロール / :clear 画面を消す",
-            "  起動コマンド: mcsrv-tui.toml (start_command / java / jvm_args / stop_timeout_secs / stop_command)",
-            "                無ければ自動判定 (run.sh / サーバー jar)。java は設定 > JAVA_HOME > PATH",
-            "  送信先: 自分で起動 → 標準入力 / 別プロセス → RCON (enable-rcon=true と rcon.password) / なし",
-            "  終了時: 起動中なら『停止してから終了しますか?』と確認します",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("server.server_tab_start_stop"),
+            crate::t!("server.start_starts_asks_if"),
+            crate::t!("server.kill_force_kill_asks"),
+            crate::t!("server.restart_stop_then_start"),
+            crate::t!("server.startcmd_show_the_start"),
+            crate::t!("server.while_typing_enter_send"),
+            crate::t!("server.start_command_mcsrv_tui"),
+            crate::t!("server.otherwise_auto_detected_run"),
+            crate::t!("server.sender_started_by_us"),
+            crate::t!("server.on_quit_if_running"),
         ]
     }
 
     fn draw(&mut self, f: &mut Frame, area: Rect, _ctx: &DrawCtx) {
-        let title = format!(" サーバー: {} ", self.state_title());
+        let title =
+            crate::i18n::tr_args("server.server", &[("0", (self.state_title()).to_string())]);
         let block = Block::bordered().title(title);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -1046,26 +1082,28 @@ impl Pane for ServerTab {
 
         let dim = Style::new().fg(Color::DarkGray);
         let cmd_line = match &self.launch {
-            Some(Ok(l)) => format!("起動コマンド: {}", l.display),
+            Some(Ok(l)) => {
+                crate::i18n::tr_args("server.start_command", &[("0", (l.display).to_string())])
+            }
             Some(Err(e)) => e.clone(),
             None => String::new(),
         };
         let sender = match self.sender {
-            Sender::Child => "標準入力",
-            Sender::Rcon => "RCON",
-            Sender::None => "なし",
+            Sender::Child => crate::t!("server.stdin"),
+            Sender::Rcon => "RCON".to_string(),
+            Sender::None => crate::t!("overview.none"),
         };
-        let mut l2 = vec![Span::styled(format!("送信先: {sender}"), dim)];
+        let mut l2 = vec![Span::styled(
+            crate::i18n::tr_args("server.sender", &[("sender", (sender).to_string())]),
+            dim,
+        )];
         match (&self.java_text(), self.java_warning()) {
             (_, Some(w)) => l2.push(Span::styled(format!("  {w}"), Style::new().fg(Color::Red))),
             (Some(j), None) => l2.push(Span::styled(format!("  {j}"), dim)),
             _ => {}
         }
         if self.sender == Sender::None && self.tail_active {
-            l2.push(Span::styled(
-                "  RCON を有効にするとコマンドも送れます (enable-rcon=true, rcon.password)",
-                dim,
-            ));
+            l2.push(Span::styled(crate::t!("server.enable_rcon_to_send"), dim));
         }
         f.render_widget(
             Paragraph::new(vec![
@@ -1095,7 +1133,7 @@ impl Pane for ServerTab {
             .collect();
         if rows.is_empty() {
             f.render_widget(
-                Paragraph::new(" S で起動 / :startcmd で起動コマンドを確認").style(dim),
+                Paragraph::new(crate::t!("server.s_to_start_startcmd")).style(dim),
                 body,
             );
         } else {

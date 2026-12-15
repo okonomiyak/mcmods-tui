@@ -279,7 +279,10 @@ impl ConfigTab {
         let all = self.walk().to_vec();
         match find_name(&all, from.as_deref(), forward, pat) {
             Some(p) => self.reveal(&p),
-            None => out.error(format!("E486: パターンが見つかりません: {pat}")),
+            None => out.error(crate::i18n::tr_args(
+                "app.e486_pattern_not_found",
+                &[("pat", (pat).to_string())],
+            )),
         }
     }
 
@@ -297,8 +300,8 @@ impl ConfigTab {
                 self.editing = Some(out.running);
                 out.effects.push(ShellEffect::RunEditor { path });
             }
-            Some(_) => out.error("ファイルが見つかりません (r で再読込)"),
-            None => out.error("ファイルを選んでください"),
+            Some(_) => out.error(crate::t!("config.file_not_found_r")),
+            None => out.error(crate::t!("config.select_a_file")),
         }
     }
 
@@ -310,8 +313,8 @@ impl ConfigTab {
                 self.rescan(&dir);
                 match res {
                     Err(e) => out.error(e),
-                    Ok(()) if running => out.info(RUNNING_NOTE),
-                    Ok(()) => out.info("エディタを終了しました (内容を再読込)"),
+                    Ok(()) if running => out.info(crate::t!("config.server_is_running_changes")),
+                    Ok(()) => out.info(crate::t!("config.editor_exited_contents_reloade")),
                 }
             }
         }
@@ -470,7 +473,7 @@ impl Pane for ConfigTab {
             KeyCode::Char('r') if !ctrl => {
                 let dir = self.dir.clone();
                 self.rescan(&dir);
-                out.info("再読込しました");
+                out.info(crate::t!("config.reloaded"));
                 return;
             }
             _ => {}
@@ -507,7 +510,10 @@ impl Pane for ConfigTab {
                 self.view_search = Some(pat.to_string());
                 match self.find_line(self.vcursor, forward, pat) {
                     Some(i) => self.vcursor = i,
-                    None => out.error(format!("E486: パターンが見つかりません: {pat}")),
+                    None => out.error(crate::i18n::tr_args(
+                        "app.e486_pattern_not_found",
+                        &[("pat", (pat).to_string())],
+                    )),
                 }
             }
         }
@@ -519,7 +525,7 @@ impl Pane for ConfigTab {
             Focus::Viewer => self.view_search.clone(),
         };
         let Some(pat) = pat else {
-            out.error("E35: 直前の検索パターンがありません");
+            out.error(crate::t!("config.e35_no_previous_search"));
             return;
         };
         for _ in 0..count.max(1) {
@@ -529,7 +535,10 @@ impl Pane for ConfigTab {
                     if let Some(i) = self.find_line(self.vcursor, !reverse, &pat) {
                         self.vcursor = i;
                     } else {
-                        out.error(format!("E486: パターンが見つかりません: {pat}"));
+                        out.error(crate::i18n::tr_args(
+                            "app.e486_pattern_not_found",
+                            &[("pat", (pat).to_string())],
+                        ));
                         return;
                     }
                 }
@@ -556,10 +565,9 @@ impl Pane for ConfigTab {
 
     fn hint(&self) -> String {
         match self.focus {
-            Focus::Tree => "j/k:移動 l/Enter:開く h:戻る e:エディタ /:名前検索 r:再読込 :h ヘルプ",
-            Focus::Viewer => "j/k:移動 /:検索 zh/zl:横スクロール e:エディタ Esc:ツリーへ :h ヘルプ",
+            Focus::Tree => crate::t!("config.move_open_back_editor"),
+            Focus::Viewer => crate::t!("config.move_search_scroll_editor"),
         }
-        .into()
     }
 
     fn ruler(&self) -> String {
@@ -573,24 +581,13 @@ impl Pane for ConfigTab {
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "コンフィグタブ (config/ ・ <ワールド>/serverconfig/ ・ defaultconfigs/)",
-            "  ツリー: j / k / gg / G   移動 (数字つきも可)",
-            "          l / Enter        フォルダを開く / ファイルをビューアに表示",
-            "          Enter (ファイル)  ビューアへフォーカスを移す",
-            "          h                閉じる / 親へ移動",
-            "          / ? n N          ファイル名の検索 (必要なフォルダは自動で開く)",
-            "  ビューア: j / k / gg / G   移動 (Ctrl-d / Ctrl-u で半ページ)",
-            "          / ? n N          ファイル内の検索 (一致をハイライト)",
-            "          zh / zl / ← / →  横スクロール (0 で戻す)",
-            "  Esc                      ツリーへ戻る",
-            "  Ctrl-w h / l / w         ツリー / ビューアへ移動 / 切り替え",
-            "  e                        $VISUAL → $EDITOR (無ければ vi) で開く",
-            "                           (終わると画面とファイルを読み直す)",
-            "  r                        ツリーとファイルを再読込 (タブを開いたときも自動)",
-            "  2 MB を超える / バイナリのファイルは中身を表示しません",
-            "  ※ このタブは e 以外でファイルを書き換えません",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("config.config_tab_config_world"),
+            crate::t!("config.there_are_two_panes"),
+            crate::t!("config.e_opens_visual_editor"),
+            crate::t!("config.files_over_2_mb"),
+            crate::t!("config.note_this_tab_never"),
         ]
     }
 
@@ -599,11 +596,14 @@ impl Pane for ConfigTab {
             f.render_widget(
                 Paragraph::new(vec![
                     Line::from(""),
-                    Line::from(format!("  {NO_FOLDERS}")),
-                    Line::from("  (config/ ・ <ワールド>/serverconfig/ ・ defaultconfigs/)"),
-                    Line::from("  フォルダを作ったあと r で読み込めます"),
+                    Line::from(format!(
+                        "  {}",
+                        crate::t!("config.config_folders_not_found")
+                    )),
+                    Line::from(crate::t!("config.config_world_serverconfig_defa")),
+                    Line::from(crate::t!("ui.create_the_folder_then")),
                 ])
-                .block(Block::bordered().title(" コンフィグ ")),
+                .block(Block::bordered().title(crate::t!("config.config"))),
                 area,
             );
             return;
@@ -628,7 +628,7 @@ impl ConfigTab {
     fn draw_tree(&mut self, f: &mut Frame, area: Rect) {
         let focused = self.focus == Focus::Tree;
         let block = Block::bordered()
-            .title(" コンフィグ ")
+            .title(crate::t!("config.config"))
             .border_style(border(focused));
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -677,7 +677,7 @@ impl ConfigTab {
     fn draw_viewer(&mut self, f: &mut Frame, area: Rect) {
         let focused = self.focus == Focus::Viewer;
         let title = match &self.open {
-            None => " (ファイル未選択) ".to_string(),
+            None => crate::t!("config.no_file_selected").to_string(),
             Some(o) => match &o.view {
                 Ok(v) => format!(
                     " {} | {}{} ",
@@ -698,7 +698,7 @@ impl ConfigTab {
             f.render_widget(
                 Paragraph::new(vec![
                     Line::from(""),
-                    Line::from(" ツリーでファイルを選んで l / Enter で表示"),
+                    Line::from(crate::t!("config.select_a_file_in")),
                 ])
                 .style(Style::new().fg(Color::DarkGray)),
                 inner,
@@ -711,7 +711,7 @@ impl ConfigTab {
                     Paragraph::new(vec![
                         Line::from(""),
                         Line::from(Span::styled(
-                            format!(" 読み込めません: {e}"),
+                            crate::i18n::tr_args("config.cannot_read", &[("e", (e).to_string())]),
                             Style::new().fg(Color::Red),
                         )),
                     ]),
@@ -727,10 +727,19 @@ impl ConfigTab {
                     Paragraph::new(vec![
                         Line::from(""),
                         Line::from(format!(" {why}")),
-                        Line::from(format!(" サイズ: {}", fmt_size(*size))),
-                        Line::from(format!(
-                            " 更新: {}",
-                            modified.map(fmt_time).unwrap_or_else(|| "不明".into())
+                        Line::from(crate::i18n::tr_args(
+                            "config.size",
+                            &[("0", (fmt_size(*size)).to_string())],
+                        )),
+                        Line::from(crate::i18n::tr_args(
+                            "config.modified",
+                            &[(
+                                "0",
+                                (modified
+                                    .map(fmt_time)
+                                    .unwrap_or_else(|| crate::t!("overview.unknown")))
+                                .to_string(),
+                            )],
                         )),
                     ]),
                     inner,
@@ -763,7 +772,8 @@ impl ConfigTab {
                     .collect();
                 if rows.is_empty() {
                     f.render_widget(
-                        Paragraph::new(" (空のファイル)").style(Style::new().fg(Color::DarkGray)),
+                        Paragraph::new(crate::t!("config.empty_file"))
+                            .style(Style::new().fg(Color::DarkGray)),
                         inner,
                     );
                 } else {

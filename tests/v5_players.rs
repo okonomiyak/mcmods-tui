@@ -469,7 +469,7 @@ fn writes_ask_first_while_the_server_seems_to_run() {
     sk(&mut sh, "aSteve<CR>");
     let s = render(&mut sh, 220, 10);
     assert!(
-        s.contains("サーバー起動中: サーバーが変更を上書きする可能性があります (確実なのは v6 のコンソール)。続けますか? (y/n)"),
+        s.contains("このファイル書き込みは送信手段がないときの代替"),
         "{s}"
     );
     assert!(
