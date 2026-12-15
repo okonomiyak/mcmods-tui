@@ -6,6 +6,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: [feature/release]  # TEMP: trial run
   workflow_dispatch:
 
 permissions:
