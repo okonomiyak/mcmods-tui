@@ -175,7 +175,7 @@ fn draw_pane(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_icon(f: &mut Frame, app: &mut App, e: &crate::mods::ModEntry, area: Rect) {
     use crate::icon::IconSlot;
-    use ratatui_image::{Resize, StatefulImage};
+    use ratatui_image::{FilterType, Resize, StatefulImage};
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -187,7 +187,7 @@ fn draw_icon(f: &mut Frame, app: &mut App, e: &crate::mods::ModEntry, area: Rect
         }
         if let Some((_, proto)) = app.protocol.as_mut() {
             f.render_stateful_widget(
-                StatefulImage::default().resize(Resize::Fit(None)),
+                StatefulImage::default().resize(Resize::Scale(Some(FilterType::Nearest))),
                 area,
                 proto,
             );

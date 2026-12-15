@@ -679,3 +679,36 @@ fn binary_rejects_unknown_image_protocol_and_accepts_none() {
         );
     }
 }
+
+#[test]
+fn small_icon_is_upscaled_to_fill_the_icon_area() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+    let (_d, mut app) = pane_app(3);
+    let r = load_effect(app.icon_request());
+    let img = decode(&png(16, 16, [250, 10, 10])).unwrap();
+    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+        sha1: r.sha1,
+        image: Some(Arc::new(img)),
+        failed_url: None,
+    }));
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| mcmods_tui::ui::draw(f, &mut app)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let red = Color::Rgb(250, 10, 10);
+    let (mut minx, mut maxx, mut miny, mut maxy) = (u16::MAX, 0, u16::MAX, 0);
+    for y in 0..40 {
+        for x in 0..120 {
+            let c = &buf[(x, y)];
+            if c.bg == red || c.fg == red {
+                minx = minx.min(x);
+                maxx = maxx.max(x);
+                miny = miny.min(y);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    let (w, h) = (maxx - minx + 1, maxy - miny + 1);
+    // halfblocks default font is 10x20 -> a square icon of h rows is 2h cols wide
+    assert!(h >= 10, "icon only {h} rows tall");
+    assert!(w >= 2 * h - 2, "icon only {w} cols wide for {h} rows");
+}
