@@ -901,7 +901,15 @@ impl ModrinthTab {
         }
         self.rows = inner.height.max(1) as usize;
         let width = inner.width as usize;
-        let want_icon = self.picker.is_some() && inner.width >= 50 && inner.height >= 10;
+        let has_icon_url = self.detail.as_ref().is_some_and(|d| {
+            d.project
+                .as_ref()
+                .and_then(|p| p.icon_url.as_ref())
+                .is_some()
+                || d.hit.as_ref().and_then(|h| h.icon_url.as_ref()).is_some()
+        });
+        let want_icon =
+            self.picker.is_some() && has_icon_url && inner.width >= 50 && inner.height >= 10;
         let indent = if want_icon { 18 } else { 0 };
         let tw = width.saturating_sub(indent).max(8);
 
