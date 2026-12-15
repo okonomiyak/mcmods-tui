@@ -168,6 +168,8 @@ impl LuaHost {
                 let known = s.borrow().lang.is_known_lang(&name);
                 if known {
                     s.borrow_mut().lang.name = name;
+                    // 以降のエラー文も新しい言語で出す
+                    crate::i18n::install(s.borrow().lang.clone());
                 } else {
                     record(lua, &s, crate::t!("lua.err.lang", name = name));
                 }
@@ -188,6 +190,7 @@ impl LuaHost {
                         Err(e) => record(lua, &s, format!("strings: {e}")),
                     }
                 }
+                crate::i18n::install(s.borrow().lang.clone());
                 Ok(())
             })?,
         )?;

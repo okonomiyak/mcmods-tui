@@ -37,6 +37,7 @@ impl Shell {
     }
 
     fn reload_lua(&mut self) {
+        crate::i18n::install(crate::i18n::Lang::default());
         let mut host = LuaHost::new(self.lua_path.clone(), self.lua_explicit);
         host.shared.borrow_mut().tabs = self.tabs.iter().map(|t| tab_key(*t)).collect();
         host.load_file();
