@@ -5,6 +5,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::CheckMsg;
 use crate::mods::ModEntry;
+use crate::update::UpdateMsg;
 
 /// イベントループに流れるイベント。
 #[derive(Debug)]
@@ -20,6 +21,11 @@ pub enum AppEvent {
     Check {
         generation: u64,
         msg: CheckMsg,
+    },
+    /// 更新適用の途中経過 (世代番号付き)。
+    Update {
+        generation: u64,
+        msg: UpdateMsg,
     },
 }
 

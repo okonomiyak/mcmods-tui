@@ -173,9 +173,14 @@ pub fn user_agent() -> String {
 
 /// HTTP クライアントを作る。ローカルのモックサーバー向けにはプロキシを使わない。
 pub fn build_client(base: &str) -> reqwest::Result<reqwest::Client> {
+    build_client_with_timeout(base, 60)
+}
+
+/// タイムアウト秒数を指定して HTTP クライアントを作る (ダウンロードは長めにする)。
+pub fn build_client_with_timeout(base: &str, secs: u64) -> reqwest::Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
         .user_agent(user_agent())
-        .timeout(std::time::Duration::from_secs(60));
+        .timeout(std::time::Duration::from_secs(secs));
     if base.starts_with("http://127.0.0.1") || base.starts_with("http://localhost") {
         b = b.no_proxy();
     }

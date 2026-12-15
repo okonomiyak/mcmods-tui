@@ -10,7 +10,8 @@ use crate::event::AppEvent;
 use crate::export::{ExportFormat, write_export};
 use crate::mods::deps;
 use crate::mods::toggle::toggle_entry;
-use crate::mods::{Loader, ModEntry};
+use crate::mods::{Loader, ModEntry, load_entry, sort_entries};
+use crate::update::{UpdateJob, UpdateMsg, move_file, unique_path};
 use crate::view::{Filter, SortKey, build_view};
 
 /// App が自分では実行できない処理 (main が実行する)。
@@ -22,6 +23,13 @@ pub enum Effect {
     StartCheck {
         generation: u64,
         items: Vec<CheckItem>,
+    },
+    /// 更新の適用を開始する。
+    StartUpdate {
+        generation: u64,
+        dir: PathBuf,
+        jobs: Vec<UpdateJob>,
+        known_projects: std::collections::HashSet<String>,
     },
 }
 
@@ -75,6 +83,10 @@ pub struct App {
     pub sort: SortKey,
     /// y/n の確認待ち。
     pub confirm: Option<Confirm>,
+    /// 更新を適用中か。
+    pub updating: bool,
+    update_batch: Vec<UpdateItem>,
+    update_failures: Vec<String>,
     undo: Vec<UndoOp>,
     redo: Vec<UndoOp>,
 }
@@ -93,11 +105,33 @@ pub enum ConfirmAction {
         keys: Vec<PathBuf>,
         cursor: Option<usize>,
     },
+    /// 更新の適用。
+    Update(Vec<UpdateJob>),
 }
 
 #[derive(Debug, Clone)]
 enum UndoOp {
     Toggle(Vec<PathBuf>),
+    Update(UpdateRecord),
+}
+
+/// 1 回の更新操作の記録 (undo/redo 用)。
+#[derive(Debug, Clone)]
+struct UpdateRecord {
+    backup_dir: PathBuf,
+    items: Vec<UpdateItem>,
+}
+
+#[derive(Debug, Clone)]
+struct UpdateItem {
+    /// 更新前のエントリ (path は元の場所)。
+    old_entry: ModEntry,
+    /// 更新後のエントリ。
+    new_entry: ModEntry,
+    /// 旧ファイルの退避先。
+    backup_path: PathBuf,
+    /// undo で退避した新ファイルの場所。
+    undone_path: Option<PathBuf>,
 }
 
 /// 有効/無効どちらでも同じになるキー (`.disabled` を除いたパス)。
@@ -148,6 +182,9 @@ impl App {
             filter: Filter::All,
             sort: SortKey::Name,
             confirm: None,
+            updating: false,
+            update_batch: Vec::new(),
+            update_failures: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -393,6 +430,13 @@ impl App {
                     }
                 }
             }
+            AppEvent::Update { generation, msg } => {
+                if generation != self.generation {
+                    return None;
+                }
+                self.apply_update_msg(msg);
+                None
+            }
             AppEvent::Check { generation, msg } => {
                 if generation != self.generation {
                     return None;
@@ -443,6 +487,160 @@ impl App {
                 }
             }
             CheckMsg::Done => {}
+        }
+    }
+
+    /// 更新の適用中は他の操作を受け付けない。
+    fn busy(&mut self) -> bool {
+        if self.updating {
+            self.set_message("更新中です。完了までお待ちください", true);
+        }
+        self.updating
+    }
+
+    fn jobs_for(&self, idxs: &[usize]) -> Vec<UpdateJob> {
+        idxs.iter()
+            .filter_map(|&i| {
+                let e = &self.entries[i];
+                let UpdateStatus::Available { source, .. } = &e.update else {
+                    return None;
+                };
+                Some(UpdateJob {
+                    key: base_key(&e.path),
+                    path: e.path.clone(),
+                    enabled: e.enabled,
+                    name: e.name.clone(),
+                    source: *source,
+                    info: e.update_info.clone()?,
+                })
+            })
+            .collect()
+    }
+
+    fn update_selected(&mut self) {
+        if self.busy() {
+            return;
+        }
+        let (lo, hi) = self.visual_range().unwrap_or((self.cursor, self.cursor));
+        if matches!(self.mode, Mode::Visual { .. }) {
+            self.mode = Mode::Normal;
+            self.cursor = lo;
+        }
+        let idxs: Vec<usize> = if self.view.is_empty() {
+            Vec::new()
+        } else {
+            (lo..=hi).map(|p| self.view[p]).collect()
+        };
+        self.ask_update(idxs);
+    }
+
+    fn update_all(&mut self) {
+        if self.busy() {
+            return;
+        }
+        let idxs: Vec<usize> = (0..self.entries.len()).collect();
+        self.ask_update(idxs);
+    }
+
+    fn ask_update(&mut self, idxs: Vec<usize>) {
+        let jobs = self.jobs_for(&idxs);
+        if jobs.is_empty() {
+            self.set_message("更新できる MOD がありません", false);
+            return;
+        }
+        self.confirm = Some(Confirm {
+            prompt: format!("{}件を更新します。よろしいですか? (y/n)", jobs.len()),
+            action: ConfirmAction::Update(jobs),
+        });
+    }
+
+    fn begin_update(&mut self, jobs: Vec<UpdateJob>) -> Option<Effect> {
+        self.updating = true;
+        self.update_batch.clear();
+        self.update_failures.clear();
+        self.progress = format!("更新中 0/{}", jobs.len());
+        let known_projects = self
+            .entries
+            .iter()
+            .filter_map(|e| e.project.as_ref().map(|p| p.id.clone()))
+            .collect();
+        Some(Effect::StartUpdate {
+            generation: self.generation,
+            dir: self.dir.clone(),
+            jobs,
+            known_projects,
+        })
+    }
+
+    fn apply_update_msg(&mut self, msg: UpdateMsg) {
+        match msg {
+            UpdateMsg::Progress(p) => self.progress = p,
+            UpdateMsg::Item { key, result } => {
+                let Some(idx) = self.entries.iter().position(|e| base_key(&e.path) == key) else {
+                    return;
+                };
+                match result {
+                    Err(e) => {
+                        let name = self.entries[idx].name.clone();
+                        self.update_failures.push(format!("{name}: {e}"));
+                    }
+                    Ok(inst) => {
+                        let old = self.entries[idx].clone();
+                        let mut new = load_entry(&inst.new_path, old.enabled);
+                        if let UpdateStatus::Available { source, .. } = &old.update
+                            && new.update == UpdateStatus::Pending
+                        {
+                            new.update = UpdateStatus::UpToDate(*source);
+                        }
+                        new.project = old.project.clone();
+                        new.client_only |= old.client_only;
+                        self.update_batch.push(UpdateItem {
+                            old_entry: old,
+                            new_entry: new.clone(),
+                            backup_path: inst.backup_path,
+                            undone_path: None,
+                        });
+                        self.entries[idx] = new;
+                        sort_entries(&mut self.entries);
+                        self.refresh();
+                    }
+                }
+            }
+            UpdateMsg::Finished {
+                backup_dir,
+                warnings,
+            } => {
+                self.updating = false;
+                self.progress = "更新完了".into();
+                let ok = self.update_batch.len();
+                let failures = std::mem::take(&mut self.update_failures);
+                let items = std::mem::take(&mut self.update_batch);
+                if let Some(dir) = &backup_dir
+                    && !items.is_empty()
+                {
+                    self.undo.push(UndoOp::Update(UpdateRecord {
+                        backup_dir: dir.clone(),
+                        items,
+                    }));
+                    self.redo.clear();
+                }
+                let mut text = if failures.is_empty() {
+                    match &backup_dir {
+                        Some(d) => format!("{ok}件を更新しました (バックアップ: {})", d.display()),
+                        None => format!("{ok}件を更新しました"),
+                    }
+                } else {
+                    format!(
+                        "{ok}件を更新、{}件失敗: {}",
+                        failures.len(),
+                        failures.join(" / ")
+                    )
+                };
+                if !warnings.is_empty() {
+                    text.push_str(&format!(" / 警告: {}", warnings.join(" / ")));
+                }
+                self.set_message(text, !failures.is_empty());
+            }
         }
     }
 
@@ -498,6 +696,7 @@ impl App {
                             .collect();
                         self.perform_toggle(&idxs);
                     }
+                    ConfirmAction::Update(jobs) => return self.begin_update(jobs),
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -617,9 +816,15 @@ impl App {
                 let bottom = self.visible_bottom();
                 self.goto(top + (bottom.saturating_sub(top)) / 2);
             }
+            KeyCode::Char('U') => {
+                self.count = None;
+                self.update_selected();
+            }
             KeyCode::Char(' ') | KeyCode::Enter => {
                 self.count = None;
-                self.toggle_current_or_range();
+                if !self.busy() {
+                    self.toggle_current_or_range();
+                }
             }
             KeyCode::Char('v') | KeyCode::Char('V') => {
                 self.count = None;
@@ -664,6 +869,9 @@ impl App {
             }
             KeyCode::Char('r') => {
                 self.count = None;
+                if self.busy() {
+                    return None;
+                }
                 return self.request_reload();
             }
             KeyCode::F(1) => {
@@ -808,46 +1016,182 @@ impl App {
         (done_keys, done, errors)
     }
 
-    /// 直前の切り替えグループを元に戻す。実行できたら true。
+    /// 直前の操作 (切り替え / 更新) を元に戻す。実行できたら true。
     pub fn undo(&mut self) -> bool {
-        let Some(UndoOp::Toggle(group)) = self.undo.pop() else {
+        if self.busy() {
+            return false;
+        }
+        let Some(op) = self.undo.pop() else {
             self.set_message("これ以上戻せません", false);
             return false;
         };
-        let (keys, done, errors) = self.apply_group(&group);
-        self.refresh();
-        if let Some(&first) = done.first() {
-            self.goto_entry(first);
-        }
-        if !keys.is_empty() {
-            self.redo.push(UndoOp::Toggle(keys));
-        }
-        if errors.is_empty() {
-            self.set_message(format!("{}件を元に戻しました", done.len()), false);
-        } else {
-            self.report_toggle(&done, &errors);
+        match op {
+            UndoOp::Toggle(group) => {
+                let (keys, done, errors) = self.apply_group(&group);
+                self.refresh();
+                if let Some(&first) = done.first() {
+                    self.goto_entry(first);
+                }
+                if !keys.is_empty() {
+                    self.redo.push(UndoOp::Toggle(keys));
+                }
+                if errors.is_empty() {
+                    self.set_message(format!("{}件を元に戻しました", done.len()), false);
+                } else {
+                    self.report_toggle(&done, &errors);
+                }
+            }
+            UndoOp::Update(rec) => self.swap_update(rec, true),
         }
         true
     }
 
     pub fn redo(&mut self) {
-        let Some(UndoOp::Toggle(group)) = self.redo.pop() else {
+        if self.busy() {
+            return;
+        }
+        let Some(op) = self.redo.pop() else {
             self.set_message("これ以上やり直せません", false);
             return;
         };
-        let (keys, done, errors) = self.apply_group(&group);
+        match op {
+            UndoOp::Toggle(group) => {
+                let (keys, done, errors) = self.apply_group(&group);
+                self.refresh();
+                if let Some(&first) = done.first() {
+                    self.goto_entry(first);
+                }
+                if !keys.is_empty() {
+                    self.undo.push(UndoOp::Toggle(keys));
+                }
+                if errors.is_empty() {
+                    self.set_message(format!("{}件をやり直しました", done.len()), false);
+                } else {
+                    self.report_toggle(&done, &errors);
+                }
+            }
+            UndoOp::Update(rec) => self.swap_update(rec, false),
+        }
+    }
+
+    /// 更新の取り消し (`undo = true`) ややり直し。ファイルのリネームだけで行い、再ダウンロードしない。
+    fn swap_update(&mut self, rec: UpdateRecord, undo: bool) {
+        let mut kept = Vec::new();
+        let mut errors = Vec::new();
+        for item in &rec.items {
+            match self.swap_update_item(&rec.backup_dir, item, undo) {
+                Ok(new_item) => kept.push(new_item),
+                Err(e) => errors.push(e),
+            }
+        }
+        let n = kept.len();
+        if !kept.is_empty() {
+            let new_rec = UpdateRecord {
+                backup_dir: rec.backup_dir.clone(),
+                items: kept,
+            };
+            if undo {
+                self.redo.push(UndoOp::Update(new_rec));
+            } else {
+                self.undo.push(UndoOp::Update(new_rec));
+            }
+        }
+        sort_entries(&mut self.entries);
         self.refresh();
-        if let Some(&first) = done.first() {
-            self.goto_entry(first);
-        }
-        if !keys.is_empty() {
-            self.undo.push(UndoOp::Toggle(keys));
-        }
-        if errors.is_empty() {
-            self.set_message(format!("{}件をやり直しました", done.len()), false);
+        let verb = if undo {
+            "元に戻しました"
         } else {
-            self.report_toggle(&done, &errors);
+            "やり直しました"
+        };
+        if errors.is_empty() {
+            self.set_message(format!("{n}件の更新を{verb}"), false);
+        } else {
+            self.set_message(
+                format!("{n}件の更新を{verb} / 失敗: {}", errors.join(" / ")),
+                true,
+            );
         }
+    }
+
+    fn swap_update_item(
+        &mut self,
+        backup_dir: &Path,
+        item: &UpdateItem,
+        undo: bool,
+    ) -> Result<UpdateItem, String> {
+        let name = item.old_entry.name.clone();
+        // 現在そのファイルが居るエントリ (有効/無効が切り替えられていても追従する)
+        let (present, restored) = if undo {
+            (&item.new_entry, &item.old_entry)
+        } else {
+            (&item.old_entry, &item.new_entry)
+        };
+        let key = base_key(&present.path);
+        let idx = self
+            .entries
+            .iter()
+            .position(|e| base_key(&e.path) == key)
+            .ok_or_else(|| format!("{name}: 対象の MOD が見つかりません"))?;
+        let cur_path = self.entries[idx].path.clone();
+        if !cur_path.exists() {
+            return Err(format!("{name}: {} が見つかりません", cur_path.display()));
+        }
+        let mut new_item = item.clone();
+        if undo {
+            if !item.backup_path.exists() {
+                return Err(format!(
+                    "{name}: バックアップ {} が見つかりません",
+                    item.backup_path.display()
+                ));
+            }
+            let undone_dir = backup_dir.join("undone");
+            std::fs::create_dir_all(&undone_dir).map_err(|e| format!("{name}: {e}"))?;
+            let file = cur_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let dest = unique_path(&undone_dir, &file);
+            move_file(&cur_path, &dest).map_err(|e| format!("{name}: {e}"))?;
+            if restored.path.symlink_metadata().is_ok() {
+                let _ = move_file(&dest, &cur_path);
+                return Err(format!(
+                    "{name}: {} が既に存在します",
+                    restored.path.display()
+                ));
+            }
+            if let Err(e) = move_file(&item.backup_path, &restored.path) {
+                let _ = move_file(&dest, &cur_path);
+                return Err(format!("{name}: {e}"));
+            }
+            new_item.undone_path = Some(dest);
+        } else {
+            let undone = item
+                .undone_path
+                .clone()
+                .filter(|p| p.exists())
+                .ok_or_else(|| format!("{name}: 取り消し済みの新しいファイルが見つかりません"))?;
+            if item.backup_path.symlink_metadata().is_ok() {
+                return Err(format!(
+                    "{name}: {} が既に存在します",
+                    item.backup_path.display()
+                ));
+            }
+            move_file(&cur_path, &item.backup_path).map_err(|e| format!("{name}: {e}"))?;
+            if restored.path.symlink_metadata().is_ok() {
+                let _ = move_file(&item.backup_path, &cur_path);
+                return Err(format!(
+                    "{name}: {} が既に存在します",
+                    restored.path.display()
+                ));
+            }
+            if let Err(e) = move_file(&undone, &restored.path) {
+                let _ = move_file(&item.backup_path, &cur_path);
+                return Err(format!("{name}: {e}"));
+            }
+            new_item.undone_path = None;
+        }
+        self.entries[idx] = restored.clone();
+        Ok(new_item)
     }
 
     // ---------- 検索 ----------
@@ -1038,7 +1382,14 @@ impl App {
                 self.should_quit = true;
             }
             "$" => self.goto(self.last_index()),
-            "e" | "e!" | "reload" | "edit" => return self.request_reload(),
+            "e" | "e!" | "reload" | "edit" => {
+                if self.busy() {
+                    return None;
+                }
+                return self.request_reload();
+            }
+            "update" => self.update_selected(),
+            "update all" => self.update_all(),
             "h" | "help" => self.show_help = true,
             "noh" | "nohlsearch" => self.hlsearch = false,
             c if c == "export" || c.starts_with("export ") => {

@@ -8,6 +8,7 @@ use mcmods_tui::event::{AppEvent, spawn_input_thread};
 use mcmods_tui::export::{ExportFormat, run_cli};
 use mcmods_tui::mods::{Loader, scan_dir};
 use mcmods_tui::ui;
+use mcmods_tui::update::{UpdateMsg, run_updates};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
@@ -82,6 +83,7 @@ async fn run(
     spawn_input_thread(tx.clone());
     spawn_scan(app.dir.clone(), app.generation, tx.clone());
     let mut check_task: Option<JoinHandle<()>> = None;
+    let mut update_task: Option<JoinHandle<()>> = None;
 
     loop {
         terminal.draw(|f| ui::draw(f, app))?;
@@ -101,6 +103,21 @@ async fn run(
                     }
                     spawn_scan(app.dir.clone(), app.generation, tx.clone());
                 }
+                Some(Effect::StartUpdate {
+                    generation,
+                    dir,
+                    jobs,
+                    known_projects,
+                }) => {
+                    let cfg = cfg.clone();
+                    let tx = tx.clone();
+                    update_task = Some(tokio::spawn(async move {
+                        run_updates(&cfg, &dir, jobs, known_projects, &|msg: UpdateMsg| {
+                            let _ = tx.send(AppEvent::Update { generation, msg });
+                        })
+                        .await;
+                    }));
+                }
                 Some(Effect::StartCheck { generation, items }) => {
                     let cfg = cfg.clone();
                     let tx = tx.clone();
@@ -116,6 +133,14 @@ async fn run(
         if app.should_quit {
             break;
         }
+    }
+    // 更新の適用中に終了する場合は、ファイルが中途半端にならないよう完了を待つ
+    if app.updating
+        && let Some(t) = update_task.take()
+    {
+        app.progress = "更新の完了を待っています…".into();
+        terminal.draw(|f| ui::draw(f, app))?;
+        let _ = t.await;
     }
     Ok(())
 }

@@ -25,6 +25,10 @@ impl MockServer {
         self.requests.lock().unwrap().clone()
     }
 
+    pub fn all_requests(&self) -> Vec<Recorded> {
+        self.recorded()
+    }
+
     pub fn find(&self, path: &str) -> Vec<Recorded> {
         self.recorded()
             .into_iter()
@@ -37,6 +41,18 @@ impl MockServer {
 pub async fn spawn<F>(handler: F) -> MockServer
 where
     F: Fn(&Recorded) -> (u16, String) + Send + Sync + 'static,
+{
+    spawn_bytes(move |r| {
+        let (s, b) = handler(r);
+        (s, b.into_bytes())
+    })
+    .await
+}
+
+/// 本文がバイト列のモックサーバー (jar のダウンロード用)。
+pub async fn spawn_bytes<F>(handler: F) -> MockServer
+where
+    F: Fn(&Recorded) -> (u16, Vec<u8>) + Send + Sync + 'static,
 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -56,11 +72,12 @@ where
                 };
                 let (status, body) = handler(&req);
                 reqs.lock().unwrap().push(req);
-                let resp = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
-                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
                 let _ = sock.shutdown().await;
             });
         }

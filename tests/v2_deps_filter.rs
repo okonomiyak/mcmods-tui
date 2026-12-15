@@ -291,6 +291,11 @@ fn disabling_a_required_mod_asks_for_confirmation() {
         "sodium-extra が sodium に依存しています。無効にしますか? (y/n)"
     );
     assert!(app.entries[0].enabled, "nothing happens before answering");
+    let out = render_text(&mut app, 120, 8);
+    assert!(
+        out.contains("sodium-extra が sodium に依存しています。無効にしますか? (y/n)"),
+        "{out}"
+    );
     // n cancels
     keys(&mut app, "n");
     assert!(app.confirm.is_none());

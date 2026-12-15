@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table};
 use crate::api::UpdateStatus;
 use crate::app::{App, Mode};
 
-const HINT: &str = "Space:切替 V:範囲 /:検索 F:絞込 s:並び u:戻す r:再読込 :h ヘルプ q:終了";
+const HINT: &str = "Space:切替 V:範囲 U:更新 F:絞込 s:並び /:検索 u:戻す r:再読込 :h ヘルプ q:終了";
 
 pub const HELP_LINES: &[&str] = &[
     "移動",
@@ -22,8 +22,9 @@ pub const HELP_LINES: &[&str] = &[
     "操作",
     "  Space / Enter        有効/無効を切り替え",
     "  v / V                範囲選択 (Space/Enter で一括切替、Esc で解除)",
-    "  u / Ctrl-r           切替を元に戻す / やり直す",
+    "  u / Ctrl-r           切替・更新を元に戻す / やり直す",
     "  r                    再読込 (更新チェックも再実行)",
+    "  U                    更新を適用 (選択行 / 範囲選択。確認あり。旧ファイルは mods_backup へ)",
     "  F                    絞込を切り替え (全て/更新あり/無効/未発見/依存不足/クライアント専用)",
     "  s                    並び順を切り替え (名前/状態/更新/元)",
     "  表の記号             C: クライアント専用  ⚠: 必須依存が不足 (選択中は下に詳細)",
@@ -37,6 +38,7 @@ pub const HELP_LINES: &[&str] = &[
     "  :e :e! :reload       再読込",
     "  :filter all|update|disabled|notfound|deps|client   絞込",
     "  :sort name|status|update|source                    並び順",
+    "  :update / :update all   選択行 / 更新可能な全 MOD を更新",
     "  :export md|csv|json [パス]   表示中の行を書き出し (既定 ./mods-list.<拡張子>)",
     "  :h :help             このヘルプ",
     "その他",
