@@ -160,6 +160,12 @@ pub enum CheckMsg {
     },
     /// 更新適用に必要な情報 (sha1 ごと)。
     Update(String, UpdateInfo),
+    /// リモートのアイコン URL / ページ URL (sha1 ごと)。
+    Remote {
+        sha1: String,
+        icon_url: Option<String>,
+        page_url: Option<String>,
+    },
     Done,
 }
 
@@ -338,6 +344,13 @@ pub async fn run_check(
                 },
                 client_only: p.is_some_and(|p| p.server_side == "unsupported"),
             });
+            if let Some(url) = p.and_then(|p| p.icon_url.clone()).filter(|u| !u.is_empty()) {
+                emit(CheckMsg::Remote {
+                    sha1: sha1.clone(),
+                    icon_url: Some(url),
+                    page_url: None,
+                });
+            }
         }
     }
 
@@ -389,6 +402,7 @@ pub async fn run_check(
                 let cf = curseforge::CurseForgeClient::new(&cfg.curseforge_base, key);
                 let mut out = HashMap::new();
                 let mut cf_infos = HashMap::new();
+                let mut cf_remotes = HashMap::new();
                 let det = curseforge::check(
                     &cf,
                     &remaining,
@@ -396,6 +410,7 @@ pub async fn run_check(
                     loader,
                     &mut out,
                     &mut cf_infos,
+                    &mut cf_remotes,
                 )
                 .await;
                 if let Some((m, l)) = det
@@ -411,6 +426,13 @@ pub async fn run_check(
                 }
                 for (h, info) in cf_infos {
                     emit(CheckMsg::Update(h, info));
+                }
+                for (h, (icon_url, page_url)) in cf_remotes {
+                    emit(CheckMsg::Remote {
+                        sha1: h,
+                        icon_url,
+                        page_url,
+                    });
                 }
             }
         }

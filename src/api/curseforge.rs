@@ -63,6 +63,17 @@ pub struct CfMod {
     pub latest_files_indexes: Vec<FileIndex>,
     #[serde(default)]
     pub links: Option<CfLinks>,
+    #[serde(default)]
+    pub logo: Option<CfLogo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfLogo {
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -199,6 +210,7 @@ pub async fn check(
     loader: Option<Loader>,
     out: &mut HashMap<String, UpdateStatus>,
     infos: &mut HashMap<String, UpdateInfo>,
+    remotes: &mut HashMap<String, (Option<String>, Option<String>)>,
 ) -> Option<(Option<String>, Option<Loader>)> {
     let fps: Vec<u32> = items.iter().map(|i| i.fingerprint).collect();
     let matches = match cf.fingerprints(&fps).await {
@@ -268,6 +280,19 @@ pub async fn check(
     };
 
     for i in items {
+        if let Some(m) = by_fp.get(&u64::from(i.fingerprint))
+            && let Some(cm) = mods.get(&m.id)
+        {
+            let icon = cm
+                .logo
+                .as_ref()
+                .and_then(|l| l.thumbnail_url.clone().or_else(|| l.url.clone()))
+                .filter(|u| !u.is_empty());
+            let page = cm.links.as_ref().and_then(|l| l.website_url.clone());
+            if icon.is_some() || page.is_some() {
+                remotes.insert(i.sha1.clone(), (icon, page));
+            }
+        }
         let st = match by_fp.get(&u64::from(i.fingerprint)) {
             None => UpdateStatus::NotFound,
             Some(m) => match &mc_final {

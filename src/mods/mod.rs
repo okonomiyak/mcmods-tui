@@ -93,6 +93,12 @@ pub struct ModEntry {
     pub project: Option<ProjectInfo>,
     /// 更新適用に必要な情報 (`UpdateStatus::Available` のとき)。
     pub update_info: Option<UpdateInfo>,
+    /// jar 内のアイコンのパス。
+    pub icon_path: Option<String>,
+    /// リモートのアイコン URL (Modrinth / CurseForge)。
+    pub icon_url: Option<String>,
+    /// ページ URL (CurseForge など、slug から作れない場合)。
+    pub page_url: Option<String>,
 }
 
 /// `.jar` / `.jar.disabled` かを判定し、有効かどうかを返す。
@@ -143,6 +149,9 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
         missing_deps: Vec::new(),
         project: None,
         update_info: None,
+        icon_path: None,
+        icon_url: None,
+        page_url: None,
     };
     match std::fs::read(path) {
         Err(e) => {
@@ -160,6 +169,7 @@ pub fn load_entry(path: &Path, enabled: bool) -> ModEntry {
                     entry.provides = meta.provides;
                     entry.depends = meta.depends;
                     entry.client_only = meta.client_only;
+                    entry.icon_path = meta.icon;
                 }
                 Err(e) => {
                     entry.update = UpdateStatus::Error(format!("jar を解析できません: {e}"));

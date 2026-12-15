@@ -9,7 +9,8 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table};
 use crate::api::UpdateStatus;
 use crate::app::{App, Mode};
 
-const HINT: &str = "Space:切替 V:範囲 U:更新 F:絞込 s:並び /:検索 u:戻す r:再読込 :h ヘルプ q:終了";
+const HINT: &str =
+    "Space:切替 V:範囲 U:更新 F:絞込 s:並び i:詳細 /:検索 u:戻す r:再読込 :h ヘルプ q:終了";
 
 pub const HELP_LINES: &[&str] = &[
     "移動",
@@ -24,6 +25,8 @@ pub const HELP_LINES: &[&str] = &[
     "  v / V                範囲選択 (Space/Enter で一括切替、Esc で解除)",
     "  u / Ctrl-r           切替・更新を元に戻す / やり直す",
     "  r                    再読込 (更新チェックも再実行)",
+    "  dd / {n}dd / 範囲選択で d   削除 (確認あり。mods_backup へ移動し、u で戻せる)",
+    "  i                    プレビュー欄 (アイコン・詳細) の表示/非表示 (幅80桁未満では自動で隠す)",
     "  U                    更新を適用 (選択行 / 範囲選択。確認あり。旧ファイルは mods_backup へ)",
     "  F                    絞込を切り替え (全て/更新あり/無効/未発見/依存不足/クライアント専用)",
     "  s                    並び順を切り替え (名前/状態/更新/元)",
@@ -38,6 +41,7 @@ pub const HELP_LINES: &[&str] = &[
     "  :e :e! :reload       再読込",
     "  :filter all|update|disabled|notfound|deps|client   絞込",
     "  :sort name|status|update|source                    並び順",
+    "  :d :delete           選択行を削除",
     "  :update / :update all   選択行 / 更新可能な全 MOD を更新",
     "  :export md|csv|json [パス]   表示中の行を書き出し (既定 ./mods-list.<拡張子>)",
     "  :h :help             このヘルプ",
@@ -73,11 +77,144 @@ fn marker_line(e: &crate::mods::ModEntry) -> Line<'static> {
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     let [main, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    app.term_width = area.width;
 
-    draw_table(f, app, main);
+    if app.pane_visible() {
+        let pane_w = (area.width as u32 * 40 / 100).max(24) as u16;
+        let [left, right] =
+            Layout::horizontal([Constraint::Min(1), Constraint::Length(pane_w)]).areas(main);
+        draw_table(f, app, left);
+        draw_pane(f, app, right);
+    } else {
+        draw_table(f, app, main);
+    }
     draw_bottom(f, app, bottom);
     if app.show_help {
         draw_help(f, area);
+    }
+}
+
+/// プレビューペイン (アイコン + 詳細)。
+fn draw_pane(f: &mut Frame, app: &mut App, area: Rect) {
+    let block = Block::bordered().title(" プレビュー ");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let Some(e) = app.current_entry().cloned() else {
+        return;
+    };
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    // アイコン領域 (正方形に近い)
+    let mut text_area = inner;
+    if let Some(picker) = &app.picker {
+        let fs = picker.font_size();
+        let (fw, fh) = (fs.width.max(1) as u32, fs.height.max(1) as u32);
+        let max_rows = (inner.height as u32 / 2).clamp(1, 14);
+        let rows_for_width = (inner.width as u32 * fw / fh).max(1);
+        let h = max_rows.min(rows_for_width) as u16;
+        let w = ((h as u32 * fh / fw).min(inner.width as u32)).max(1) as u16;
+        let icon_area = Rect::new(inner.x + (inner.width - w) / 2, inner.y, w, h);
+        draw_icon(f, app, &e, icon_area);
+        let used = h.saturating_add(1).min(inner.height);
+        text_area = Rect::new(inner.x, inner.y + used, inner.width, inner.height - used);
+    }
+
+    let label = |k: &str, v: String| {
+        Line::from(vec![
+            Span::styled(format!("{k}: "), Style::new().fg(Color::DarkGray)),
+            Span::raw(v),
+        ])
+    };
+    let mut lines = vec![Line::from(Span::styled(
+        e.name.clone(),
+        Style::new().add_modifier(Modifier::BOLD),
+    ))];
+    lines.push(label("バージョン", e.version.clone()));
+    if !e.mod_ids.is_empty() {
+        lines.push(label("ID", e.mod_ids.join(", ")));
+    }
+    lines.push(label(
+        "ローダー",
+        e.loader
+            .map(|l| l.label().to_string())
+            .unwrap_or("?".into()),
+    ));
+    if e.client_only {
+        lines.push(label("クライアント専用", "はい".into()));
+    }
+    let st = match &e.update {
+        UpdateStatus::Available { latest, .. } => format!("⬆ {latest}"),
+        other => other.label(),
+    };
+    lines.push(Line::from(vec![
+        Span::styled("更新: ", Style::new().fg(Color::DarkGray)),
+        Span::styled(st, status_style(&e.update)),
+    ]));
+    if !e.missing_deps.is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled("依存不足: ", Style::new().fg(Color::Yellow)),
+            Span::raw(e.missing_deps.join(", ")),
+        ]));
+    }
+    lines.push(label("ファイル", e.file_name.clone()));
+    let url = e
+        .project
+        .as_ref()
+        .and_then(|p| p.page_url())
+        .or_else(|| e.page_url.clone());
+    if let Some(u) = url {
+        lines.push(label("URL", u));
+    }
+    f.render_widget(
+        Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }),
+        text_area,
+    );
+}
+
+fn draw_icon(f: &mut Frame, app: &mut App, e: &crate::mods::ModEntry, area: Rect) {
+    use crate::icon::IconSlot;
+    use ratatui_image::{FilterType, Resize, StatefulImage};
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let slot = app.icons.get(&e.sha1);
+    if let (Some(IconSlot::Ready(img)), Some(picker)) = (slot, &app.picker) {
+        let stale = app.protocol.as_ref().is_none_or(|(k, _)| k != &e.sha1);
+        if stale {
+            app.protocol = Some((e.sha1.clone(), picker.new_resize_protocol((*img).clone())));
+        }
+        if let Some((_, proto)) = app.protocol.as_mut() {
+            f.render_stateful_widget(
+                StatefulImage::default().resize(Resize::Scale(Some(FilterType::Nearest))),
+                area,
+                proto,
+            );
+            return;
+        }
+    }
+    // 画像が無い・読み込み中: 頭文字のプレースホルダ
+    let letter: String = e
+        .name
+        .chars()
+        .find(|c| !c.is_whitespace())
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".into());
+    let block = Block::bordered().border_style(Style::new().fg(Color::DarkGray));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height > 0 && inner.width > 0 {
+        let pad = inner.height.saturating_sub(1) / 2;
+        let r = Rect::new(inner.x, inner.y + pad, inner.width, 1);
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                letter,
+                Style::new().add_modifier(Modifier::BOLD),
+            )))
+            .centered(),
+            r,
+        );
     }
 }
 

@@ -47,13 +47,13 @@ pub enum UpdateMsg {
 }
 
 /// 1 回の更新操作で共有するバックアップ先 (必要になった時点で作る)。
-struct Backup {
+pub struct Backup {
     root: PathBuf,
-    dir: Option<PathBuf>,
+    pub dir: Option<PathBuf>,
 }
 
 impl Backup {
-    fn new(mods_dir: &Path) -> Self {
+    pub fn new(mods_dir: &Path) -> Self {
         let canon = std::fs::canonicalize(mods_dir).unwrap_or_else(|_| mods_dir.to_path_buf());
         let base = canon.parent().unwrap_or(&canon).to_path_buf();
         Self {
@@ -62,7 +62,7 @@ impl Backup {
         }
     }
 
-    fn ensure(&mut self) -> std::io::Result<PathBuf> {
+    pub fn ensure(&mut self) -> std::io::Result<PathBuf> {
         if let Some(d) = &self.dir {
             return Ok(d.clone());
         }
@@ -92,7 +92,7 @@ impl Backup {
     }
 
     /// 何も退避しなかった場合は空のディレクトリを片付ける。
-    fn cleanup_if_empty(&mut self) {
+    pub fn cleanup_if_empty(&mut self) {
         if let Some(d) = &self.dir
             && std::fs::remove_dir(d).is_ok()
         {

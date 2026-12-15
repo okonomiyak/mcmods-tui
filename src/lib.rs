@@ -4,6 +4,7 @@ pub mod api;
 pub mod app;
 pub mod event;
 pub mod export;
+pub mod icon;
 pub mod mods;
 pub mod ui;
 pub mod update;

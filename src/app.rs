@@ -4,14 +4,17 @@ use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
 
 use crate::api::{CheckItem, CheckMsg, UpdateStatus};
 use crate::event::AppEvent;
 use crate::export::{ExportFormat, write_export};
+use crate::icon::{IconCache, IconOutcome, IconRequest, IconSlot, LRU_CAPACITY};
 use crate::mods::deps;
 use crate::mods::toggle::toggle_entry;
 use crate::mods::{Loader, ModEntry, load_entry, sort_entries};
-use crate::update::{UpdateJob, UpdateMsg, move_file, unique_path};
+use crate::update::{Backup, UpdateJob, UpdateMsg, move_file, unique_path};
 use crate::view::{Filter, SortKey, build_view};
 
 /// App が自分では実行できない処理 (main が実行する)。
@@ -24,6 +27,8 @@ pub enum Effect {
         generation: u64,
         items: Vec<CheckItem>,
     },
+    /// アイコンの取得を開始する (前の取得は中止してよい)。
+    LoadIcon(IconRequest),
     /// 更新の適用を開始する。
     StartUpdate {
         generation: u64,
@@ -85,6 +90,21 @@ pub struct App {
     pub confirm: Option<Confirm>,
     /// 更新を適用中か。
     pub updating: bool,
+    /// プレビューペインを開くか (端末が狭いと自動で隠れる)。
+    pub pane: bool,
+    /// 直近の描画での端末の幅。
+    pub term_width: u16,
+    /// 画像プロトコル。`None` ならアイコンを表示しない。
+    pub picker: Option<Picker>,
+    /// デコード済みアイコンの LRU。
+    pub icons: IconCache,
+    /// 取得中のアイコンの sha1。
+    pub icon_inflight: Option<String>,
+    icon_failed: std::collections::HashSet<String>,
+    /// アイコンのディスクキャッシュ先 (main が設定する)。
+    pub cache_dir: Option<PathBuf>,
+    /// 表示中アイコンのプロトコル状態 (sha1 付き)。
+    pub protocol: Option<(String, StatefulProtocol)>,
     update_batch: Vec<UpdateItem>,
     update_failures: Vec<String>,
     undo: Vec<UndoOp>,
@@ -107,12 +127,30 @@ pub enum ConfirmAction {
     },
     /// 更新の適用。
     Update(Vec<UpdateJob>),
+    /// 削除 (mods_backup へ移動)。対象のキー。
+    Delete(Vec<PathBuf>),
 }
 
 #[derive(Debug, Clone)]
 enum UndoOp {
     Toggle(Vec<PathBuf>),
     Update(UpdateRecord),
+    Delete(DeleteRecord),
+}
+
+/// 1 回の削除操作の記録。
+#[derive(Debug, Clone)]
+struct DeleteRecord {
+    backup_dir: PathBuf,
+    items: Vec<DeleteItem>,
+}
+
+#[derive(Debug, Clone)]
+struct DeleteItem {
+    /// 削除時のエントリ (path は元の場所)。
+    entry: ModEntry,
+    /// 退避先。
+    backup_path: PathBuf,
 }
 
 /// 1 回の更新操作の記録 (undo/redo 用)。
@@ -183,6 +221,14 @@ impl App {
             sort: SortKey::Name,
             confirm: None,
             updating: false,
+            pane: false,
+            term_width: 0,
+            picker: Some(Picker::halfblocks()),
+            icons: IconCache::new(LRU_CAPACITY),
+            icon_inflight: None,
+            icon_failed: std::collections::HashSet::new(),
+            cache_dir: None,
+            protocol: None,
             update_batch: Vec::new(),
             update_failures: Vec::new(),
             undo: Vec::new(),
@@ -296,7 +342,7 @@ impl App {
 
     /// カーソル位置のエントリ。
     pub fn current_entry(&self) -> Option<&ModEntry> {
-        self.current_idx().map(|i| &self.entries[i])
+        self.current_idx().and_then(|i| self.entries.get(i))
     }
 
     /// 表示中の行のエントリ。
@@ -430,6 +476,10 @@ impl App {
                     }
                 }
             }
+            AppEvent::Icon(out) => {
+                self.apply_icon(out);
+                None
+            }
             AppEvent::Update { generation, msg } => {
                 if generation != self.generation {
                     return None;
@@ -479,6 +529,26 @@ impl App {
                 }
                 self.rebuild_view();
             }
+            CheckMsg::Remote {
+                sha1,
+                icon_url,
+                page_url,
+            } => {
+                for e in &mut self.entries {
+                    if e.sha1 == sha1 {
+                        if icon_url.is_some() {
+                            e.icon_url = icon_url.clone();
+                        }
+                        if page_url.is_some() {
+                            e.page_url = page_url.clone();
+                        }
+                    }
+                }
+                // 以前は見つからなかったアイコンも、URL が分かったので再挑戦する
+                if matches!(self.icons.get(&sha1), Some(IconSlot::Missing)) {
+                    self.icons.remove(&sha1);
+                }
+            }
             CheckMsg::Update(sha1, info) => {
                 for e in &mut self.entries {
                     if e.sha1 == sha1 && e.update.is_available() {
@@ -488,6 +558,54 @@ impl App {
             }
             CheckMsg::Done => {}
         }
+    }
+
+    /// プレビューペインが実際に表示されるか (狭い端末では隠れる)。
+    pub fn pane_visible(&self) -> bool {
+        self.pane && self.term_width >= 80
+    }
+
+    /// カーソル行のアイコン取得が必要なら依頼を返す。
+    pub fn icon_request(&mut self) -> Option<Effect> {
+        if !self.pane_visible() || self.picker.is_none() {
+            return None;
+        }
+        let e = self.current_entry()?;
+        if e.sha1.is_empty() {
+            return None;
+        }
+        let sha1 = e.sha1.clone();
+        if self.icons.contains(&sha1) {
+            self.icons.get(&sha1);
+            return None;
+        }
+        if self.icon_inflight.as_deref() == Some(sha1.as_str()) {
+            return None;
+        }
+        let e = self.current_entry()?;
+        let req = IconRequest {
+            sha1: sha1.clone(),
+            jar_path: e.path.clone(),
+            icon_path: e.icon_path.clone(),
+            icon_url: e.icon_url.clone().filter(|u| !self.icon_failed.contains(u)),
+            cache_dir: self.cache_dir.clone(),
+        };
+        self.icon_inflight = Some(sha1);
+        Some(Effect::LoadIcon(req))
+    }
+
+    fn apply_icon(&mut self, out: IconOutcome) {
+        if self.icon_inflight.as_deref() == Some(out.sha1.as_str()) {
+            self.icon_inflight = None;
+        }
+        if let Some(u) = out.failed_url {
+            self.icon_failed.insert(u);
+        }
+        let slot = match out.image {
+            Some(img) => IconSlot::Ready(img),
+            None => IconSlot::Missing,
+        };
+        self.icons.insert(out.sha1, slot);
     }
 
     /// 更新の適用中は他の操作を受け付けない。
@@ -593,6 +711,8 @@ impl App {
                             new.update = UpdateStatus::UpToDate(*source);
                         }
                         new.project = old.project.clone();
+                        new.icon_url = old.icon_url.clone();
+                        new.page_url = old.page_url.clone();
                         new.client_only |= old.client_only;
                         self.update_batch.push(UpdateItem {
                             old_entry: old,
@@ -697,6 +817,7 @@ impl App {
                         self.perform_toggle(&idxs);
                     }
                     ConfirmAction::Update(jobs) => return self.begin_update(jobs),
+                    ConfirmAction::Delete(keys) => self.perform_delete(&keys),
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -726,6 +847,11 @@ impl App {
             match (p, key.code) {
                 ('g', KeyCode::Char('g')) => self.goto_line(count.unwrap_or(1)),
                 ('Z', KeyCode::Char('Z')) | ('Z', KeyCode::Char('Q')) => self.should_quit = true,
+                ('d', KeyCode::Char('d')) => {
+                    let n = count.unwrap_or(1).max(1);
+                    let lo = self.cursor;
+                    self.ask_delete(lo, lo.saturating_add(n - 1));
+                }
                 _ => {}
             }
             return None;
@@ -815,6 +941,18 @@ impl App {
                 let top = self.table.offset();
                 let bottom = self.visible_bottom();
                 self.goto(top + (bottom.saturating_sub(top)) / 2);
+            }
+            KeyCode::Char('d') => {
+                if matches!(self.mode, Mode::Visual { .. }) {
+                    self.count = None;
+                    self.delete_selected();
+                } else {
+                    self.prefix = Some('d');
+                }
+            }
+            KeyCode::Char('i') => {
+                self.count = None;
+                self.pane = !self.pane;
             }
             KeyCode::Char('U') => {
                 self.count = None;
@@ -917,8 +1055,8 @@ impl App {
         self.perform_toggle(&idxs);
     }
 
-    /// 無効にする MOD に他の有効な MOD が依存している場合の確認文。
-    fn disable_guard_prompt(&self, idxs: &[usize]) -> Option<String> {
+    /// `idxs` を無効化/削除したときに困る依存関係の説明 (`X が Y に依存しています。`)。
+    fn dependency_warning(&self, idxs: &[usize]) -> Option<String> {
         let disabling: std::collections::HashSet<usize> = idxs
             .iter()
             .copied()
@@ -953,9 +1091,194 @@ impl App {
                 .map(|&i| self.entries[i].name.as_str())
                 .collect(),
         );
-        Some(format!(
-            "{dependents} が {providers} に依存しています。無効にしますか? (y/n)"
-        ))
+        Some(format!("{dependents} が {providers} に依存しています。"))
+    }
+
+    /// 無効にする MOD に他の有効な MOD が依存している場合の確認文。
+    fn disable_guard_prompt(&self, idxs: &[usize]) -> Option<String> {
+        self.dependency_warning(idxs)
+            .map(|w| format!("{w}無効にしますか? (y/n)"))
+    }
+
+    // ---------- 削除 (mods_backup へ移動) ----------
+
+    /// 表示中の行 (位置 `lo..=hi`) の削除を確認する。
+    fn ask_delete(&mut self, lo: usize, hi: usize) {
+        if self.busy() {
+            return;
+        }
+        if self.view.is_empty() {
+            return;
+        }
+        let hi = hi.min(self.last_index());
+        let idxs: Vec<usize> = (lo..=hi).map(|p| self.view[p]).collect();
+        let mut prompt = if idxs.len() == 1 {
+            format!(
+                "{} を削除します。よろしいですか? (y/n)",
+                self.entries[idxs[0]].name
+            )
+        } else {
+            format!("{}件を削除します。よろしいですか? (y/n)", idxs.len())
+        };
+        if let Some(w) = self.dependency_warning(&idxs) {
+            prompt.push(' ');
+            prompt.push_str(&w);
+        }
+        let keys = idxs
+            .iter()
+            .map(|&i| base_key(&self.entries[i].path))
+            .collect();
+        self.confirm = Some(Confirm {
+            prompt,
+            action: ConfirmAction::Delete(keys),
+        });
+    }
+
+    fn delete_selected(&mut self) {
+        let (lo, hi) = self.visual_range().unwrap_or((self.cursor, self.cursor));
+        if matches!(self.mode, Mode::Visual { .. }) {
+            self.mode = Mode::Normal;
+            self.cursor = lo;
+        }
+        self.ask_delete(lo, hi);
+    }
+
+    fn perform_delete(&mut self, keys: &[PathBuf]) {
+        let mut backup = Backup::new(&self.dir);
+        let mut items = Vec::new();
+        let mut errors = Vec::new();
+        for k in keys {
+            let Some(idx) = self.entries.iter().position(|e| &base_key(&e.path) == k) else {
+                continue;
+            };
+            let entry = self.entries[idx].clone();
+            let result = backup
+                .ensure()
+                .map_err(|e| format!("バックアップ先を作れません: {e}"))
+                .and_then(|dir| {
+                    let dest = unique_path(&dir, &entry.file_name);
+                    move_file(&entry.path, &dest)
+                        .map(|_| dest)
+                        .map_err(|e| format!("{} を移動できません: {e}", entry.file_name))
+                });
+            match result {
+                Ok(dest) => {
+                    self.entries.remove(idx);
+                    items.push(DeleteItem {
+                        entry,
+                        backup_path: dest,
+                    });
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        backup.cleanup_if_empty();
+        let dir = backup.dir.clone();
+        self.refresh();
+        let n = items.len();
+        if let (Some(dir), false) = (dir, items.is_empty()) {
+            let stamp = dir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.undo.push(UndoOp::Delete(DeleteRecord {
+                backup_dir: dir,
+                items,
+            }));
+            self.redo.clear();
+            if errors.is_empty() {
+                self.set_message(
+                    format!("{n}件を削除しました (mods_backup/{stamp}/ に移動、u で元に戻せます)"),
+                    false,
+                );
+                return;
+            }
+        }
+        if !errors.is_empty() {
+            self.set_message(
+                format!(
+                    "{n}件を削除、{}件失敗: {}",
+                    errors.len(),
+                    errors.join(" / ")
+                ),
+                true,
+            );
+        }
+    }
+
+    /// 削除の取り消し (`undo = true`) ややり直し。
+    fn swap_delete(&mut self, rec: DeleteRecord, undo: bool) {
+        let mut kept = Vec::new();
+        let mut errors = Vec::new();
+        for item in rec.items {
+            let name = item.entry.name.clone();
+            if undo {
+                let dest = &item.entry.path;
+                if dest.symlink_metadata().is_ok() {
+                    errors.push(format!("{name}: {} が既に存在します", dest.display()));
+                    continue;
+                }
+                if !item.backup_path.exists() {
+                    errors.push(format!(
+                        "{name}: バックアップ {} が見つかりません",
+                        item.backup_path.display()
+                    ));
+                    continue;
+                }
+                if let Err(e) = move_file(&item.backup_path, dest) {
+                    errors.push(format!("{name}: {e}"));
+                    continue;
+                }
+                self.entries.push(item.entry.clone());
+                kept.push(item);
+            } else {
+                let key = base_key(&item.entry.path);
+                let Some(idx) = self.entries.iter().position(|e| base_key(&e.path) == key) else {
+                    errors.push(format!("{name}: 対象の MOD が見つかりません"));
+                    continue;
+                };
+                let cur = self.entries[idx].clone();
+                let dest = unique_path(&rec.backup_dir, &cur.file_name);
+                if let Err(e) = std::fs::create_dir_all(&rec.backup_dir)
+                    .and_then(|_| move_file(&cur.path, &dest))
+                {
+                    errors.push(format!("{name}: {e}"));
+                    continue;
+                }
+                self.entries.remove(idx);
+                kept.push(DeleteItem {
+                    entry: cur,
+                    backup_path: dest,
+                });
+            }
+        }
+        let n = kept.len();
+        if !kept.is_empty() {
+            let new_rec = DeleteRecord {
+                backup_dir: rec.backup_dir.clone(),
+                items: kept,
+            };
+            if undo {
+                self.redo.push(UndoOp::Delete(new_rec));
+            } else {
+                self.undo.push(UndoOp::Delete(new_rec));
+            }
+        }
+        sort_entries(&mut self.entries);
+        self.refresh();
+        let verb = if undo {
+            "元に戻しました"
+        } else {
+            "もう一度削除しました"
+        };
+        if errors.is_empty() {
+            self.set_message(format!("{n}件の削除を{verb}"), false);
+        } else {
+            self.set_message(
+                format!("{n}件の削除を{verb} / 失敗: {}", errors.join(" / ")),
+                true,
+            );
+        }
     }
 
     fn perform_toggle(&mut self, idxs: &[usize]) {
@@ -1042,6 +1365,7 @@ impl App {
                 }
             }
             UndoOp::Update(rec) => self.swap_update(rec, true),
+            UndoOp::Delete(rec) => self.swap_delete(rec, true),
         }
         true
     }
@@ -1071,6 +1395,7 @@ impl App {
                 }
             }
             UndoOp::Update(rec) => self.swap_update(rec, false),
+            UndoOp::Delete(rec) => self.swap_delete(rec, false),
         }
     }
 
@@ -1388,6 +1713,7 @@ impl App {
                 }
                 return self.request_reload();
             }
+            "d" | "delete" => self.delete_selected(),
             "update" => self.update_selected(),
             "update all" => self.update_all(),
             "h" | "help" => self.show_help = true,
