@@ -235,7 +235,8 @@ fn draw_pane_bottom(
     message: Option<crate::shell::ShellMessage>,
 ) {
     let ruler_w = ruler.chars().count() as u16 + 2;
-    let [left, tab, mid, right] = bottom_layout(area, ruler_w, true);
+    // 入力・確認中 (長い確認文が出る) はヒントを譲る
+    let [left, tab, mid, right] = bottom_layout(area, ruler_w, !captures);
     render_tab_hint(f, tab);
     let mut cursor_x = None;
     let (text, style) = if captures {
@@ -540,8 +541,10 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     let showcmd = app.showcmd();
     let ruler = app.ruler();
     let ruler_w = ruler.chars().count() as u16 + 2;
-    let [left, tab, mid, right] = bottom_layout(area, ruler_w, app.tab_hint);
-    if app.tab_hint {
+    // y/n の確認文は長いことがあるので、確認中だけヒントを譲る
+    let show_hint = app.tab_hint && app.confirm.is_none();
+    let [left, tab, mid, right] = bottom_layout(area, ruler_w, show_hint);
+    if show_hint {
         render_tab_hint(f, tab);
     }
 
