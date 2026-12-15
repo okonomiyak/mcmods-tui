@@ -28,17 +28,14 @@ cargo install --git https://github.com/okonomiyak/mcmods-tui --locked
 
 ### ビルド済みファイルを使う (Rust 不要)
 
-[Releases](https://github.com/okonomiyak/mcmods-tui/releases) に、環境ごとのビルド済みファイルを置いています。
+[Releases](https://github.com/okonomiyak/mcmods-tui/releases) に、Linux 向けのビルド済みファイルを置いています (Windows / macOS では上の `cargo install` を使ってください)。
 
 | ファイル名の末尾 | 環境 |
 | --- | --- |
 | `x86_64-unknown-linux-musl.tar.gz` | Linux (x86_64)。静的リンクなので、ディストリビューションを問わず動きます |
 | `aarch64-unknown-linux-musl.tar.gz` | Linux (ARM64。Raspberry Pi 4/5 の 64bit OS、ARM の VPS など) |
-| `x86_64-pc-windows-msvc.zip` | Windows (x86_64) |
-| `aarch64-apple-darwin.tar.gz` | macOS (Apple Silicon) |
-| `x86_64-apple-darwin.tar.gz` | macOS (Intel) |
 
-展開して出てくる `mcsrv-tui` (Windows は `mcsrv-tui.exe`) を、PATH の通ったフォルダに置けばコマンドとして使えます。
+展開して出てくる `mcsrv-tui` を、PATH の通ったフォルダに置けばコマンドとして使えます。
 
 ```sh
 tar xzf mcsrv-tui-v0.1.0-x86_64-unknown-linux-musl.tar.gz
@@ -46,9 +43,6 @@ install -m 755 mcsrv-tui-v0.1.0-x86_64-unknown-linux-musl/mcsrv-tui ~/.local/bin
 ```
 
 - 各ファイルには `.sha256` を添えています (`sha256sum -c ファイル名.sha256` で確認できます)。
-- macOS でブラウザからダウンロードした場合、署名が無いため初回起動がブロックされます。
-  `xattr -d com.apple.quarantine mcsrv-tui` を実行してから起動してください。
-- Windows では Windows Terminal で使ってください (古いコンソールでは表示が崩れることがあります)。
 - リポジトリが非公開の間は、Releases のファイルはリポジトリにアクセスできるアカウントでしか取得できません。
   ブラウザでログインしてダウンロードするか、`gh release download --repo okonomiyak/mcmods-tui --pattern '*linux-musl*'` を使ってください。
 
@@ -722,7 +716,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-GitHub Actions (`.github/workflows/release.yml`) が各環境向けにビルドし、Release を作ってファイルを添付します。
+GitHub Actions (`.github/workflows/release.yml`) が ubuntu 上で Linux 向け (x86_64 / aarch64) にビルドし、Release を作ってファイルを添付します。
 Actions のページから手動実行 (Run workflow) した場合は、ビルドだけを行い、成果物は実行結果の Artifacts に置かれます (Release は作りません)。
 
 ## ライセンス

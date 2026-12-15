@@ -1,12 +1,12 @@
 name: Release
 
-# Push a tag like v0.2.0 to build every target and publish a GitHub Release.
+# Push a tag like v0.2.0 to build the Linux binaries (static musl, x86_64 and
+# aarch64, both on ubuntu runners) and publish a GitHub Release.
 # Running it by hand (workflow_dispatch) only builds; the archives are kept as
 # run artifacts so the build can be checked without publishing anything.
 on:
   push:
     tags: ["v*"]
-    branches: [feature/release]  # TEMP: trial run
   workflow_dispatch:
 
 permissions:
@@ -25,9 +25,6 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, zig: true }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-apple-darwin, os: macos-latest }
     steps:
       - uses: actions/checkout@v4
 
@@ -63,10 +60,6 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      - name: Install NASM
-        if: runner.os == 'Windows'
-        uses: ilammy/setup-nasm@v1
-
       - name: Build
         shell: bash
         run: |
@@ -86,17 +79,10 @@ jobs:
           mkdir -p "dist/$name"
           cp README.md LICENSE "dist/$name/"
           cd dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "../target/${{ matrix.target }}/release/mcsrv-tui.exe" "$name/"
-            7z a -tzip "$name.zip" "$name" > /dev/null
-            archive="$name.zip"
-            sha256sum "$archive" > "$archive.sha256"
-          else
-            cp "../target/${{ matrix.target }}/release/mcsrv-tui" "$name/"
-            tar czf "$name.tar.gz" "$name"
-            archive="$name.tar.gz"
-            shasum -a 256 "$archive" > "$archive.sha256"
-          fi
+          cp "../target/${{ matrix.target }}/release/mcsrv-tui" "$name/"
+          tar czf "$name.tar.gz" "$name"
+          archive="$name.tar.gz"
+          sha256sum "$archive" > "$archive.sha256"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
