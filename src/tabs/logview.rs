@@ -460,7 +460,8 @@ impl Pane for LogsTab {
     }
 
     fn on_activate(&mut self, out: &mut Out) {
-        if !self.started {
+        if !self.started || (self.source.is_none() && !self.loading) {
+            self.error = None;
             self.open_default(out);
         } else {
             self.tick(out);
