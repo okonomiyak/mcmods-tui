@@ -20,6 +20,15 @@ fn now_secs() -> i64 {
 }
 
 impl Shell {
+    /// 確認待ちの文 (アップロード / 削除)。
+    pub fn mclogs_confirm_text(&self) -> Option<String> {
+        if let Some((name, _)) = &self.upload_confirm {
+            return self.upload_prompt.clone().or_else(|| Some(name.clone()));
+        }
+        self.delete_confirm
+            .as_ref()
+            .map(|_| crate::t!("mclogs.delete_confirm"))
+    }
     fn history(&self) -> Vec<HistoryEntry> {
         let mut v = self
             .history_path
@@ -74,6 +83,7 @@ impl Shell {
             size = fmt_size(p.content.len() as u64),
             note = note
         );
+        self.upload_prompt = Some(prompt.clone());
         self.upload_confirm = Some((name, body));
         self.set_message(prompt, false);
     }

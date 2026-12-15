@@ -212,6 +212,48 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
     if let Some(p) = &sh.popup {
         draw_popup(f, body, &p.title, &p.lines, p.scroll);
     }
+    if let Some(text) = sh.mclogs_confirm_text() {
+        draw_wrapped_box(f, body, &text);
+    }
+}
+
+/// 長い確認文をメッセージ行に入りきらないので、折り返した枠で表示する。
+fn draw_wrapped_box(f: &mut Frame, area: Rect, text: &str) {
+    use ratatui::widgets::Wrap;
+    let w = 76u16.min(area.width);
+    let inner = w.saturating_sub(2).max(1) as usize;
+    let rows: usize = text
+        .chars()
+        .fold((0usize, 0usize), |(rows, col), c| {
+            let cw = Span::raw(c.to_string()).width();
+            if col + cw > inner {
+                (rows + 1, cw)
+            } else {
+                (rows, col + cw)
+            }
+        })
+        .0
+        + 1;
+    let h = (rows as u16 + 2).min(area.height);
+    let [_, mid, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(h),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    let [_, popup, _] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(w),
+        Constraint::Fill(1),
+    ])
+    .areas(mid);
+    f.render_widget(Clear, popup);
+    f.render_widget(
+        Paragraph::new(text.to_string())
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered().border_style(Style::new().fg(Color::Yellow))),
+        popup,
+    );
 }
 
 fn draw_tab_bar(f: &mut Frame, sh: &crate::shell::Shell, area: Rect) {

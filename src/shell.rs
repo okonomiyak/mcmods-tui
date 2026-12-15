@@ -124,6 +124,7 @@ pub struct Shell {
     /// アップロード履歴のファイル (None なら記録しない)。
     pub history_path: Option<PathBuf>,
     upload_confirm: Option<(String, String)>,
+    upload_prompt: Option<String>,
     delete_confirm: Option<String>,
 }
 
@@ -198,6 +199,7 @@ impl Shell {
             mclogs_api: crate::mclogs::DEFAULT_API.to_string(),
             history_path: None,
             upload_confirm: None,
+            upload_prompt: None,
             delete_confirm: None,
         }
     }
