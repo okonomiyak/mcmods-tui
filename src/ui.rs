@@ -119,7 +119,10 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(""),
-                        Line::from(format!("  mods フォルダがありません: {}", sh.mods_dir.display())),
+                        Line::from(format!(
+                            "  mods フォルダがありません: {}",
+                            sh.mods_dir.display()
+                        )),
                         Line::from("  フォルダを作ったあと r で読み込めます"),
                     ])
                     .block(Block::bordered().title(" MOD ")),
@@ -129,7 +132,10 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 let (text, style) = match msg {
                     Some(m) if m.error => (m.text, Style::new().fg(Color::Red)),
                     Some(m) => (m.text, Style::new()),
-                    None => ("r:再読込 gt:次のタブ :q 終了".to_string(), Style::new().fg(Color::DarkGray)),
+                    None => (
+                        "r:再読込 gt:次のタブ :q 終了".to_string(),
+                        Style::new().fg(Color::DarkGray),
+                    ),
                 };
                 f.render_widget(Paragraph::new(text).style(style), bottom);
                 if sh.mods.show_help {
@@ -149,7 +155,12 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
             let (hint, ruler, captures, help_lines) = {
                 let p = sh.pane_ref(id).expect("pane");
                 tick_hint = p.hint();
-                (tick_hint.clone(), p.ruler(), p.captures_input(), p.help_lines())
+                (
+                    tick_hint.clone(),
+                    p.ruler(),
+                    p.captures_input(),
+                    p.help_lines(),
+                )
             };
             let showcmd = {
                 let mut s = sh.count.map(|c| c.to_string()).unwrap_or_default();

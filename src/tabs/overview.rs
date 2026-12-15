@@ -84,10 +84,7 @@ impl OverviewTab {
     fn lines(&self, ctx: &DrawCtx) -> Vec<Line<'static>> {
         let dim = Style::new().fg(Color::DarkGray);
         let kv = |k: &str, v: String| {
-            Line::from(vec![
-                Span::styled(format!("{k:<14}"), dim),
-                Span::raw(v),
-            ])
+            Line::from(vec![Span::styled(format!("{k:<14}"), dim), Span::raw(v)])
         };
         let head = |s: &str| {
             Line::from(Span::styled(
@@ -118,7 +115,11 @@ impl OverviewTab {
         let status = match self.data.status {
             None => "確認中…".to_string(),
             Some(st) => {
-                let base = if st.running() { "起動中" } else { "停止中" };
+                let base = if st.running() {
+                    "起動中"
+                } else {
+                    "停止中"
+                };
                 let lock = match st.locked {
                     Some(true) => "ロックあり",
                     Some(false) => "ロックなし",
@@ -126,7 +127,11 @@ impl OverviewTab {
                 };
                 format!(
                     "{base} (推定: ポート{} / session.lock {lock})",
-                    if st.port_open { "応答あり" } else { "応答なし" }
+                    if st.port_open {
+                        "応答あり"
+                    } else {
+                        "応答なし"
+                    }
                 )
             }
         };
@@ -144,7 +149,10 @@ impl OverviewTab {
         let (eula, style) = match q.eula {
             Eula::Accepted => ("同意済み", Style::new().fg(Color::Green)),
             Eula::NotAccepted => ("未同意 (:eula で同意)", Style::new().fg(Color::Red)),
-            Eula::Missing => ("eula.txt がありません (:eula で作成して同意)", Style::new().fg(Color::Red)),
+            Eula::Missing => (
+                "eula.txt がありません (:eula で作成して同意)",
+                Style::new().fg(Color::Red),
+            ),
         };
         v.push(Line::from(vec![
             Span::styled(format!("{:<14}", "状態"), dim),
@@ -265,7 +273,10 @@ impl Pane for OverviewTab {
     fn command(&mut self, cmd: &str, out: &mut Out) -> bool {
         match cmd {
             "eula" => {
-                if matches!(self.data.quick.as_ref().map(|q| &q.eula), Some(Eula::Accepted)) {
+                if matches!(
+                    self.data.quick.as_ref().map(|q| &q.eula),
+                    Some(Eula::Accepted)
+                ) {
                     out.info("EULA には既に同意済みです");
                 } else {
                     self.pending_eula = true;
@@ -310,9 +321,6 @@ impl Pane for OverviewTab {
         let lines = self.lines(ctx);
         let max_scroll = lines.len().saturating_sub(inner.height as usize);
         self.scroll = self.scroll.min(max_scroll);
-        f.render_widget(
-            Paragraph::new(lines).scroll((self.scroll as u16, 0)),
-            inner,
-        );
+        f.render_widget(Paragraph::new(lines).scroll((self.scroll as u16, 0)), inner);
     }
 }

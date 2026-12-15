@@ -128,7 +128,13 @@ pub trait Pane {
 }
 
 /// カーソル移動 (j/k/G/Ctrl-d など)。移動先を返す。対象外のキーは None。
-pub fn nav(cursor: usize, len: usize, rows: usize, key: &KeyEvent, count: Option<usize>) -> Option<usize> {
+pub fn nav(
+    cursor: usize,
+    len: usize,
+    rows: usize,
+    key: &KeyEvent,
+    count: Option<usize>,
+) -> Option<usize> {
     if len == 0 {
         return match key.code {
             KeyCode::Char('j' | 'k' | 'G') | KeyCode::Down | KeyCode::Up => Some(0),

@@ -95,7 +95,11 @@ impl SettingsTab {
 
     /// ディスクから読み直す (未保存の編集は捨てる)。
     pub fn reload(&mut self) {
-        let dir = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = self
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let bak = self.bak_done;
         *self = Self::load(&dir);
         self.bak_done = bak;
@@ -293,7 +297,9 @@ impl SettingsTab {
     }
 
     fn handle_picker_key(&mut self, key: KeyEvent) {
-        let Some(p) = self.picker.as_mut() else { return };
+        let Some(p) = self.picker.as_mut() else {
+            return;
+        };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.picker = None,
             KeyCode::Char('j') | KeyCode::Down => p.sel = (p.sel + 1).min(p.opts.len() - 1),
@@ -432,7 +438,11 @@ impl Pane for SettingsTab {
                 };
                 match find_def(&k).map(|d| d.ty) {
                     Some(Ty::Bool) => {
-                        let nv = if self.value_of(&k) == "true" { "false" } else { "true" };
+                        let nv = if self.value_of(&k) == "true" {
+                            "false"
+                        } else {
+                            "true"
+                        };
                         self.set_value(&k, nv);
                     }
                     Some(Ty::Enum(opts)) => {
@@ -449,10 +459,8 @@ impl Pane for SettingsTab {
                     out.info("これ以上戻せません");
                 }
             }
-            KeyCode::Char('r') if ctrl => {
-                if !self.redo() {
-                    out.info("これ以上やり直せません");
-                }
+            KeyCode::Char('r') if ctrl && !self.redo() => {
+                out.info("これ以上やり直せません");
             }
             _ => {}
         }
@@ -626,15 +634,13 @@ impl Pane for SettingsTab {
         f.render_widget(desc_block, desc_area);
         if let Some(ed) = &self.edit {
             let text: String = ed.buf.iter().collect();
-            let mut lines = vec![
-                Line::from(vec![
-                    Span::styled(
-                        format!("{} = ", ed.key),
-                        Style::new().add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(text.clone()),
-                ]),
-            ];
+            let mut lines = vec![Line::from(vec![
+                Span::styled(
+                    format!("{} = ", ed.key),
+                    Style::new().add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(text.clone()),
+            ])];
             if let Some(e) = &ed.error {
                 lines.push(Line::from(Span::styled(
                     e.clone(),

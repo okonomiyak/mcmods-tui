@@ -244,12 +244,16 @@ pub fn lock_held(path: &Path) -> Option<bool> {
     if r != 0 {
         return None;
     }
-    Some(fl.l_type as i32 != libc::F_UNLCK as i32)
+    Some(i32::from(fl.l_type) != libc::F_UNLCK)
 }
 
 #[cfg(not(unix))]
 pub fn lock_held(path: &Path) -> Option<bool> {
-    let f = fs::OpenOptions::new().read(true).write(true).open(path).ok()?;
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .ok()?;
     match f.try_lock() {
         Ok(()) => {
             let _ = f.unlock();

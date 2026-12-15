@@ -182,7 +182,11 @@ pub fn list_sources(dir: &Path) -> Vec<LogSource> {
     };
     scan("logs", &|n| n.ends_with(".log") || n.ends_with(".log.gz"));
     scan("crash-reports", &|n| n.ends_with(".txt"));
-    others.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.name.cmp(&a.name)));
+    others.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| b.name.cmp(&a.name))
+    });
     let mut v = Vec::new();
     v.extend(latest);
     v.extend(others);
@@ -227,7 +231,11 @@ pub fn file_id(md: &fs::Metadata) -> FileId {
     let ino = None;
     FileId {
         ino,
-        created: if ino.is_some() { None } else { md.created().ok() },
+        created: if ino.is_some() {
+            None
+        } else {
+            md.created().ok()
+        },
     }
 }
 

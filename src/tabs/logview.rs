@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::{DrawCtx, Out, Pane, ShellEffect, nav, scroll_into_view};
 use crate::server::logs::{
-    FollowState, Level, LogFilter, LogLine, LogSource, Loaded, MAX_LINES, Poll, cap_lines,
+    FollowState, Level, Loaded, LogFilter, LogLine, LogSource, MAX_LINES, Poll, cap_lines,
     list_sources,
 };
 use crate::server::{fmt_size, fmt_time};
@@ -116,7 +116,7 @@ impl LogsTab {
         }
     }
 
-    fn to_end(&mut self) {
+    fn jump_end(&mut self) {
         self.cursor = self.visible.len().saturating_sub(1);
     }
 
@@ -201,7 +201,7 @@ impl LogsTab {
                             && self.follow_state.is_some();
                         self.xoff = 0;
                         self.rebuild_visible();
-                        self.to_end();
+                        self.jump_end();
                     }
                 }
             }
@@ -225,7 +225,7 @@ impl LogsTab {
                             self.rebuild_visible();
                         }
                         if self.following {
-                            self.to_end();
+                            self.jump_end();
                         }
                     }
                     Poll::Reset => {
@@ -275,7 +275,9 @@ impl LogsTab {
     }
 
     fn picker_key(&mut self, key: KeyEvent, out: &mut Out) {
-        let Some(p) = self.picker.as_mut() else { return };
+        let Some(p) = self.picker.as_mut() else {
+            return;
+        };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('o') => self.picker = None,
             KeyCode::Char('j') | KeyCode::Down => {
@@ -356,10 +358,7 @@ impl Pane for LogsTab {
             if key.code == KeyCode::Char('G') || key.code == KeyCode::End {
                 // G / End: 末尾へ移動して追従を再開 (行番号つきの G は対象外)
                 if count.is_none() && self.follow_state.is_some() && !self.loading {
-                    self.following = self
-                        .source
-                        .as_ref()
-                        .is_some_and(|s| s.is_latest());
+                    self.following = self.source.as_ref().is_some_and(|s| s.is_latest());
                 }
             }
             self.pause_if_up(before);
@@ -370,7 +369,7 @@ impl Pane for LogsTab {
                 self.filter = self.filter.next();
                 self.rebuild_visible();
                 if self.following {
-                    self.to_end();
+                    self.jump_end();
                 }
                 out.info(format!("絞込: {}", self.filter.label()));
             }
@@ -380,7 +379,7 @@ impl Pane for LogsTab {
                     sel: 0,
                     loading: true,
                 });
-                self.generation += 1;
+                // 世代は進めない (読み込み・追従の結果を捨てないため)
                 out.effects.push(ShellEffect::ListLogs {
                     generation: self.generation,
                     dir: out.dir.clone(),
@@ -505,12 +504,18 @@ impl Pane for LogsTab {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "(未選択)".into());
         let follow = if self.follow_state.is_some() {
-            if self.following { " 追従中" } else { " 停止中" }
+            if self.following {
+                " 追従中"
+            } else {
+                " 停止中"
+            }
         } else {
             ""
         };
-        let mut block = Block::bordered()
-            .title(format!(" ログ: {name}{follow} | 絞込:{} ", self.filter.label()));
+        let mut block = Block::bordered().title(format!(
+            " ログ: {name}{follow} | 絞込:{} ",
+            self.filter.label()
+        ));
         if self.truncated {
             block = block.title_bottom(format!(
                 " 古い行を省略しました (最新 {MAX_LINES} 行のみ表示) "
@@ -532,14 +537,14 @@ impl Pane for LogsTab {
             .enumerate()
             .skip(self.top)
             .take(self.view_rows)
-            .map(|(vi, &li)| {
-                self.render_line(&self.lines[li], vi == self.cursor)
-            })
+            .map(|(vi, &li)| self.render_line(&self.lines[li], vi == self.cursor))
             .collect();
         f.render_widget(Paragraph::new(lines), inner);
 
         if let Some(p) = &self.picker {
-            let h = (p.items.len() as u16 + 2).clamp(3, area.height.max(3)).min(area.height);
+            let h = (p.items.len() as u16 + 2)
+                .clamp(3, area.height.max(3))
+                .min(area.height);
             let w = 76u16.min(area.width);
             let popup = Rect::new(
                 area.x + area.width.saturating_sub(w) / 2,
@@ -583,7 +588,6 @@ impl Pane for LogsTab {
             );
         }
     }
-
 }
 
 impl LogsTab {

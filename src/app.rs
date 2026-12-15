@@ -251,7 +251,9 @@ impl App {
     }
 
     pub fn loader_display(&self) -> Option<Loader> {
-        self.cli_loader.or(self.hint_loader).or(self.detected_loader)
+        self.cli_loader
+            .or(self.hint_loader)
+            .or(self.detected_loader)
     }
 
     pub fn is_auto_detected(&self) -> bool {
@@ -447,9 +449,10 @@ impl App {
     pub fn handle_event(&mut self, ev: AppEvent) -> Option<Effect> {
         match ev {
             AppEvent::Key(k) => self.handle_key(k),
-            AppEvent::Resize | AppEvent::Overview { .. } | AppEvent::Log { .. } | AppEvent::Tick => {
-                None
-            }
+            AppEvent::Resize
+            | AppEvent::Overview { .. }
+            | AppEvent::Log { .. }
+            | AppEvent::Tick => None,
             AppEvent::Scanned { generation, result } => {
                 if generation != self.generation {
                     return None;

@@ -277,7 +277,11 @@ impl Props {
                 if let Some(last) = self.items.last_mut()
                     && !last.raw.ends_with('\n')
                 {
-                    let eol = if last.raw.contains("\r\n") { "\r\n" } else { "\n" };
+                    let eol = if last.raw.contains("\r\n") {
+                        "\r\n"
+                    } else {
+                        "\n"
+                    };
                     last.raw.push_str(eol);
                 }
                 self.items.push(Item {
@@ -350,61 +354,271 @@ fn int(min: i64, max: i64) -> Ty {
 /// 既知キー (表示順)。
 pub fn known_keys() -> Vec<KeyDef> {
     vec![
-        kd!("motd", Ty::Str, "A Minecraft Server", "サーバー一覧に表示されるメッセージ"),
-        kd!("server-port", int(1, 65535), "25565", "サーバーが待ち受けるポート"),
-        kd!("max-players", int(0, 2_147_483_647), "20", "同時接続できる最大人数"),
+        kd!(
+            "motd",
+            Ty::Str,
+            "A Minecraft Server",
+            "サーバー一覧に表示されるメッセージ"
+        ),
+        kd!(
+            "server-port",
+            int(1, 65535),
+            "25565",
+            "サーバーが待ち受けるポート"
+        ),
+        kd!(
+            "max-players",
+            int(0, 2_147_483_647),
+            "20",
+            "同時接続できる最大人数"
+        ),
         kd!("difficulty", Ty::Enum(DIFFICULTY), "easy", "難易度"),
-        kd!("gamemode", Ty::Enum(GAMEMODE), "survival", "新規プレイヤーのゲームモード"),
-        kd!("force-gamemode", Ty::Bool, "false", "参加時に常に既定のゲームモードにする"),
-        kd!("hardcore", Ty::Bool, "false", "ハードコア (死亡するとスペクテイター)"),
+        kd!(
+            "gamemode",
+            Ty::Enum(GAMEMODE),
+            "survival",
+            "新規プレイヤーのゲームモード"
+        ),
+        kd!(
+            "force-gamemode",
+            Ty::Bool,
+            "false",
+            "参加時に常に既定のゲームモードにする"
+        ),
+        kd!(
+            "hardcore",
+            Ty::Bool,
+            "false",
+            "ハードコア (死亡するとスペクテイター)"
+        ),
         kd!("pvp", Ty::Bool, "true", "プレイヤー同士の戦闘を許可する"),
-        kd!("online-mode", Ty::Bool, "true", "Mojang アカウントで認証する (オフにすると誰でも名乗れて危険)"),
-        kd!("white-list", Ty::Bool, "false", "ホワイトリストを有効にする"),
-        kd!("enforce-whitelist", Ty::Bool, "false", "リスト変更時に非登録プレイヤーを切断する"),
+        kd!(
+            "online-mode",
+            Ty::Bool,
+            "true",
+            "Mojang アカウントで認証する (オフにすると誰でも名乗れて危険)"
+        ),
+        kd!(
+            "white-list",
+            Ty::Bool,
+            "false",
+            "ホワイトリストを有効にする"
+        ),
+        kd!(
+            "enforce-whitelist",
+            Ty::Bool,
+            "false",
+            "リスト変更時に非登録プレイヤーを切断する"
+        ),
         kd!("view-distance", int(3, 32), "10", "描画距離 (チャンク)"),
-        kd!("simulation-distance", int(3, 32), "10", "シミュレーション距離 (チャンク)"),
-        kd!("spawn-protection", int(0, 2_147_483_647), "16", "スポーン地点の保護半径 (0 で無効)"),
+        kd!(
+            "simulation-distance",
+            int(3, 32),
+            "10",
+            "シミュレーション距離 (チャンク)"
+        ),
+        kd!(
+            "spawn-protection",
+            int(0, 2_147_483_647),
+            "16",
+            "スポーン地点の保護半径 (0 で無効)"
+        ),
         kd!("level-name", Ty::Str, "world", "ワールドのフォルダ名"),
-        kd!("level-seed", Ty::Str, "", "ワールド生成のシード (空でランダム)"),
-        kd!("level-type", Ty::Enum(LEVEL_TYPE), "minecraft:normal", "ワールドの種類"),
-        kd!("allow-flight", Ty::Bool, "false", "サバイバルでの飛行 (MOD 用) を許可する"),
+        kd!(
+            "level-seed",
+            Ty::Str,
+            "",
+            "ワールド生成のシード (空でランダム)"
+        ),
+        kd!(
+            "level-type",
+            Ty::Enum(LEVEL_TYPE),
+            "minecraft:normal",
+            "ワールドの種類"
+        ),
+        kd!(
+            "allow-flight",
+            Ty::Bool,
+            "false",
+            "サバイバルでの飛行 (MOD 用) を許可する"
+        ),
         kd!("allow-nether", Ty::Bool, "true", "ネザーを有効にする"),
-        kd!("enable-command-block", Ty::Bool, "false", "コマンドブロックを有効にする"),
-        kd!("max-world-size", int(1, 29_999_984), "29999984", "ワールドの最大半径 (ブロック)"),
-        kd!("network-compression-threshold", int(-1, 2_147_483_647), "256", "パケット圧縮のしきい値 (-1 で無効)"),
-        kd!("player-idle-timeout", int(0, 2_147_483_647), "0", "放置で切断するまでの分数 (0 で無効)"),
+        kd!(
+            "enable-command-block",
+            Ty::Bool,
+            "false",
+            "コマンドブロックを有効にする"
+        ),
+        kd!(
+            "max-world-size",
+            int(1, 29_999_984),
+            "29999984",
+            "ワールドの最大半径 (ブロック)"
+        ),
+        kd!(
+            "network-compression-threshold",
+            int(-1, 2_147_483_647),
+            "256",
+            "パケット圧縮のしきい値 (-1 で無効)"
+        ),
+        kd!(
+            "player-idle-timeout",
+            int(0, 2_147_483_647),
+            "0",
+            "放置で切断するまでの分数 (0 で無効)"
+        ),
         kd!("enable-rcon", Ty::Bool, "false", "RCON を有効にする"),
         kd!("rcon.port", int(1, 65535), "25575", "RCON のポート"),
-        kd!("rcon.password", Ty::Str, "", "RCON のパスワード (表では伏せ字)"),
-        kd!("enable-query", Ty::Bool, "false", "GameSpy4 クエリを有効にする"),
+        kd!(
+            "rcon.password",
+            Ty::Str,
+            "",
+            "RCON のパスワード (表では伏せ字)"
+        ),
+        kd!(
+            "enable-query",
+            Ty::Bool,
+            "false",
+            "GameSpy4 クエリを有効にする"
+        ),
         kd!("query.port", int(1, 65535), "25565", "クエリのポート"),
-        kd!("enable-status", Ty::Bool, "true", "サーバー一覧に状態を表示する"),
+        kd!(
+            "enable-status",
+            Ty::Bool,
+            "true",
+            "サーバー一覧に状態を表示する"
+        ),
         kd!("resource-pack", Ty::Str, "", "リソースパックの URL"),
         kd!("resource-pack-sha1", Ty::Str, "", "リソースパックの SHA-1"),
-        kd!("require-resource-pack", Ty::Bool, "false", "リソースパックを必須にする"),
-        kd!("sync-chunk-writes", Ty::Bool, "true", "チャンクを同期書き込みする"),
-        kd!("op-permission-level", int(0, 4), "4", "OP の既定の権限レベル"),
-        kd!("function-permission-level", int(1, 4), "2", "関数の権限レベル"),
-        kd!("generate-structures", Ty::Bool, "true", "村などの構造物を生成する"),
-        kd!("spawn-monsters", Ty::Bool, "true", "モンスターをスポーンさせる"),
+        kd!(
+            "require-resource-pack",
+            Ty::Bool,
+            "false",
+            "リソースパックを必須にする"
+        ),
+        kd!(
+            "sync-chunk-writes",
+            Ty::Bool,
+            "true",
+            "チャンクを同期書き込みする"
+        ),
+        kd!(
+            "op-permission-level",
+            int(0, 4),
+            "4",
+            "OP の既定の権限レベル"
+        ),
+        kd!(
+            "function-permission-level",
+            int(1, 4),
+            "2",
+            "関数の権限レベル"
+        ),
+        kd!(
+            "generate-structures",
+            Ty::Bool,
+            "true",
+            "村などの構造物を生成する"
+        ),
+        kd!(
+            "spawn-monsters",
+            Ty::Bool,
+            "true",
+            "モンスターをスポーンさせる"
+        ),
         kd!("spawn-animals", Ty::Bool, "true", "動物をスポーンさせる"),
         kd!("spawn-npcs", Ty::Bool, "true", "村人をスポーンさせる"),
-        kd!("max-tick-time", int(-1, i64::MAX), "60000", "1 ティックの最大時間 ms (-1 で無効、超過でクラッシュ)"),
-        kd!("entity-broadcast-range-percentage", int(10, 1000), "100", "エンティティ送信範囲の割合 (%)"),
-        kd!("use-native-transport", Ty::Bool, "true", "Linux のネイティブ通信を使う"),
-        kd!("hide-online-players", Ty::Bool, "false", "オンライン人数を隠す"),
-        kd!("prevent-proxy-connections", Ty::Bool, "false", "プロキシ経由の接続を拒否する"),
-        kd!("enforce-secure-profile", Ty::Bool, "true", "署名付きチャットを必須にする"),
-        kd!("accepts-transfers", Ty::Bool, "false", "他サーバーからの転送を受け付ける"),
-        kd!("region-file-compression", Ty::Enum(COMPRESSION), "deflate", "リージョンファイルの圧縮方式"),
+        kd!(
+            "max-tick-time",
+            int(-1, i64::MAX),
+            "60000",
+            "1 ティックの最大時間 ms (-1 で無効、超過でクラッシュ)"
+        ),
+        kd!(
+            "entity-broadcast-range-percentage",
+            int(10, 1000),
+            "100",
+            "エンティティ送信範囲の割合 (%)"
+        ),
+        kd!(
+            "use-native-transport",
+            Ty::Bool,
+            "true",
+            "Linux のネイティブ通信を使う"
+        ),
+        kd!(
+            "hide-online-players",
+            Ty::Bool,
+            "false",
+            "オンライン人数を隠す"
+        ),
+        kd!(
+            "prevent-proxy-connections",
+            Ty::Bool,
+            "false",
+            "プロキシ経由の接続を拒否する"
+        ),
+        kd!(
+            "enforce-secure-profile",
+            Ty::Bool,
+            "true",
+            "署名付きチャットを必須にする"
+        ),
+        kd!(
+            "accepts-transfers",
+            Ty::Bool,
+            "false",
+            "他サーバーからの転送を受け付ける"
+        ),
+        kd!(
+            "region-file-compression",
+            Ty::Enum(COMPRESSION),
+            "deflate",
+            "リージョンファイルの圧縮方式"
+        ),
         kd!("log-ips", Ty::Bool, "true", "ログに IP アドレスを出す"),
-        kd!("broadcast-console-to-ops", Ty::Bool, "true", "コンソール出力を OP に通知する"),
-        kd!("broadcast-rcon-to-ops", Ty::Bool, "true", "RCON の出力を OP に通知する"),
-        kd!("rate-limit", int(0, 2_147_483_647), "0", "1 秒あたりのパケット上限 (0 で無効)"),
-        kd!("text-filtering-config", Ty::Str, "", "テキストフィルタの設定"),
-        kd!("initial-enabled-packs", Ty::Str, "vanilla", "有効にするデータパック"),
-        kd!("initial-disabled-packs", Ty::Str, "", "無効にするデータパック"),
-        kd!("pause-when-empty-seconds", int(-1, 2_147_483_647), "60", "無人のとき一時停止するまでの秒数 (-1 で無効)"),
+        kd!(
+            "broadcast-console-to-ops",
+            Ty::Bool,
+            "true",
+            "コンソール出力を OP に通知する"
+        ),
+        kd!(
+            "broadcast-rcon-to-ops",
+            Ty::Bool,
+            "true",
+            "RCON の出力を OP に通知する"
+        ),
+        kd!(
+            "rate-limit",
+            int(0, 2_147_483_647),
+            "0",
+            "1 秒あたりのパケット上限 (0 で無効)"
+        ),
+        kd!(
+            "text-filtering-config",
+            Ty::Str,
+            "",
+            "テキストフィルタの設定"
+        ),
+        kd!(
+            "initial-enabled-packs",
+            Ty::Str,
+            "vanilla",
+            "有効にするデータパック"
+        ),
+        kd!(
+            "initial-disabled-packs",
+            Ty::Str,
+            "",
+            "無効にするデータパック"
+        ),
+        kd!(
+            "pause-when-empty-seconds",
+            int(-1, 2_147_483_647),
+            "60",
+            "無人のとき一時停止するまでの秒数 (-1 で無効)"
+        ),
     ]
 }
 
@@ -439,7 +653,10 @@ pub fn validate(def: Option<&KeyDef>, input: &str) -> Result<String, String> {
             if let Some(o) = opts.iter().find(|o| o.eq_ignore_ascii_case(v)) {
                 Ok((*o).to_string())
             } else {
-                Err(format!("次のいずれかを指定してください: {}", opts.join(", ")))
+                Err(format!(
+                    "次のいずれかを指定してください: {}",
+                    opts.join(", ")
+                ))
             }
         }
     }

@@ -75,11 +75,7 @@ impl Shell {
         opts: Options,
     ) -> Self {
         let (mods_dir, tabs, server) = match mode {
-            DirMode::Server => (
-                dir.join("mods"),
-                TabId::ALL.to_vec(),
-                detect(&dir),
-            ),
+            DirMode::Server => (dir.join("mods"), TabId::ALL.to_vec(), detect(&dir)),
             DirMode::ModsOnly => (dir.clone(), vec![TabId::Mods], ServerInfo::unknown()),
         };
         let mut mods = App::new(mods_dir.clone(), cli_mc, cli_loader, opts);
@@ -313,7 +309,7 @@ impl Shell {
                 }
                 Some(self.apply_out(out))
             }
-            "w" | "write" => {
+            "w" | "write" if self.active_tab() == TabId::Settings => {
                 let mut out = self.out();
                 self.settings.save(&mut out);
                 Some(self.apply_out(out))
@@ -343,7 +339,12 @@ impl Shell {
                 self.logs.apply(generation, msg, &mut out);
                 self.apply_out(out)
             }
-            other => self.mods.handle_event(other).map(ShellEffect::Mods).into_iter().collect(),
+            other => self
+                .mods
+                .handle_event(other)
+                .map(ShellEffect::Mods)
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -366,7 +367,11 @@ impl Shell {
     /// 1 回のイベント処理のあとに呼ぶ (アイコンの要求など)。
     pub fn after_batch(&mut self) -> Vec<ShellEffect> {
         if self.active_tab() == TabId::Mods {
-            self.mods.icon_request().map(ShellEffect::Mods).into_iter().collect()
+            self.mods
+                .icon_request()
+                .map(ShellEffect::Mods)
+                .into_iter()
+                .collect()
         } else {
             Vec::new()
         }
@@ -431,8 +436,7 @@ impl Shell {
                     self.mods_missing = false;
                     effects.push(ShellEffect::Mods(e));
                 } else {
-                    self.mods
-                        .set_message("mods フォルダがありません", true);
+                    self.mods.set_message("mods フォルダがありません", true);
                 }
             } else {
                 effects.push(ShellEffect::Mods(e));
@@ -625,9 +629,7 @@ impl Shell {
                     }
                     return Vec::new();
                 }
-                let handled = self
-                    .pane_mut(id)
-                    .is_some_and(|p| p.command(&cmd, &mut out));
+                let handled = self.pane_mut(id).is_some_and(|p| p.command(&cmd, &mut out));
                 if !handled {
                     out.error(format!("E492: 不明なコマンド: {cmd}"));
                 }

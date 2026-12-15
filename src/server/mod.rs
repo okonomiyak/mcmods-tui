@@ -300,14 +300,18 @@ pub fn detect(dir: &Path) -> ServerInfo {
     // 古い Forge: forge-<mc>-<forge>(-universal).jar
     if let Some(n) = names.iter().find(|n| {
         let l = n.to_lowercase();
-        l.starts_with("forge-") && l.ends_with(".jar") && l[6..].starts_with(|c: char| c.is_ascii_digit())
+        l.starts_with("forge-")
+            && l.ends_with(".jar")
+            && l[6..].starts_with(|c: char| c.is_ascii_digit())
     }) {
         let stem = n.trim_end_matches(".jar").trim_start_matches("forge-");
         let mut parts = stem.splitn(2, '-');
         let mc = parts.next().map(str::to_string);
-        let fv = parts
-            .next()
-            .map(|s| s.trim_end_matches("-universal").trim_end_matches("-server").to_string());
+        let fv = parts.next().map(|s| {
+            s.trim_end_matches("-universal")
+                .trim_end_matches("-server")
+                .to_string()
+        });
         return finish(mk(ServerKind::Forge, mc, fv, n), dir, &names);
     }
     // Quilt
