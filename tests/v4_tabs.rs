@@ -31,14 +31,23 @@ fn server_mode_has_the_tabs_in_order() {
             TabId::Settings,
             TabId::Logs,
             TabId::Worlds,
-            TabId::Players
+            TabId::Players,
+            TabId::Config
         ]
     );
     assert_eq!(sh.active_tab(), TabId::Overview);
     let labels: Vec<_> = sh.tabs.iter().map(|t| t.label()).collect();
     assert_eq!(
         labels,
-        ["概要", "MOD", "設定", "ログ", "ワールド", "プレイヤー"]
+        [
+            "概要",
+            "MOD",
+            "設定",
+            "ログ",
+            "ワールド",
+            "プレイヤー",
+            "コンフィグ"
+        ]
     );
 }
 
@@ -63,11 +72,12 @@ fn gt_and_gt_capital_cycle() {
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
+    sk(&mut sh, "gt");
     assert_eq!(sh.active_tab(), TabId::Overview, "wraps around");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Players, "wraps backwards");
+    assert_eq!(sh.active_tab(), TabId::Config, "wraps backwards");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Worlds);
+    assert_eq!(sh.active_tab(), TabId::Players);
 }
 
 #[test]
@@ -82,11 +92,11 @@ fn count_gt_goes_to_absolute_tab() {
     sk(&mut sh, "9gt");
     assert_eq!(
         sh.active_tab(),
-        TabId::Players,
+        TabId::Config,
         "out of range clamps to last"
     );
     sk(&mut sh, "4gT");
-    assert_eq!(sh.active_tab(), TabId::Mods, "count backwards");
+    assert_eq!(sh.active_tab(), TabId::Settings, "count backwards");
 }
 
 #[test]
@@ -112,7 +122,7 @@ fn tab_and_shift_tab() {
     sk(&mut sh, "<S-Tab>");
     assert_eq!(sh.active_tab(), TabId::Mods);
     sk(&mut sh, "<S-Tab><S-Tab>");
-    assert_eq!(sh.active_tab(), TabId::Players);
+    assert_eq!(sh.active_tab(), TabId::Config);
 }
 
 #[test]
@@ -129,7 +139,7 @@ fn tab_commands() {
     sk(&mut sh, ":tab 1<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tablast<CR>");
-    assert_eq!(sh.active_tab(), TabId::Players);
+    assert_eq!(sh.active_tab(), TabId::Config);
     sk(&mut sh, ":tabfirst<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tab 0<CR>");

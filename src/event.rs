@@ -1,5 +1,9 @@
 //! アプリ全体で使うイベントと入力スレッド。
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -54,14 +58,55 @@ pub enum AppEvent {
         generation: u64,
         msg: LogMsg,
     },
+    /// コンフィグタブ (エディタの終了)。
+    Config(crate::tabs::config::ConfigMsg),
     /// 定期的な tick (追従・起動状態の確認用)。
     Tick,
 }
 
+/// 入力スレッドの一時停止用 (外部エディタに端末を渡している間は stdin を読まない)。
+#[derive(Debug, Default)]
+pub struct InputGate {
+    pause: AtomicBool,
+    parked: AtomicBool,
+}
+
+impl InputGate {
+    /// 入力スレッドが読み取りをやめるまで待つ (最大 1 秒)。
+    pub fn pause(&self) {
+        self.pause.store(true, Ordering::SeqCst);
+        for _ in 0..200 {
+            if self.parked.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub fn resume(&self) {
+        self.pause.store(false, Ordering::SeqCst);
+    }
+}
+
 /// 端末入力を読み取って送るスレッドを起動する。
-pub fn spawn_input_thread(tx: UnboundedSender<AppEvent>) {
+pub fn spawn_input_thread(tx: UnboundedSender<AppEvent>, gate: Arc<InputGate>) {
     std::thread::spawn(move || {
-        while let Ok(ev) = event::read() {
+        loop {
+            if gate.pause.load(Ordering::SeqCst) {
+                gate.parked.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            gate.parked.store(false, Ordering::SeqCst);
+            // 一時停止を受け付けられるよう、短い間隔で待つ
+            match event::poll(Duration::from_millis(50)) {
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(_) => break,
+            }
+            let Ok(ev) = event::read() else {
+                break;
+            };
             let out = match ev {
                 // Windows では Release も届くので Press のみ扱う
                 Event::Key(k) if k.kind == KeyEventKind::Press => AppEvent::Key(k),

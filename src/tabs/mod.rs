@@ -1,5 +1,6 @@
 //! タブの枠組み。新しいタブは `Pane` を実装し、`TabId` と `Shell` に登録する。
 
+pub mod config;
 pub mod logview;
 pub mod overview;
 pub mod players;
@@ -24,6 +25,7 @@ pub enum TabId {
     Logs,
     Worlds,
     Players,
+    Config,
 }
 
 impl TabId {
@@ -36,6 +38,7 @@ impl TabId {
             TabId::Logs => "ログ",
             TabId::Worlds => "ワールド",
             TabId::Players => "プレイヤー",
+            TabId::Config => "コンフィグ",
         }
     }
 }
@@ -79,6 +82,8 @@ pub enum ShellEffect {
     },
     /// Mojang API でプレイヤー名から UUID を引く。
     LookupPlayer { op: u64, name: String, base: String },
+    /// 外部エディタでファイルを開く (端末の退避・復帰は main が行う)。
+    RunEditor { path: PathBuf },
     /// ログの読み込み。
     LoadLog { generation: u64, source: LogSource },
     /// ログの追記確認。

@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use clap::Parser;
 use mcsrv_tui::api::{CheckConfig, run_check};
 use mcsrv_tui::app::{Effect, Options};
-use mcsrv_tui::event::{AppEvent, spawn_input_thread};
+use mcsrv_tui::event::{AppEvent, InputGate, spawn_input_thread};
 use mcsrv_tui::export::{ExportFormat, run_cli};
 use mcsrv_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
 use mcsrv_tui::mods::{Loader, scan_dir};
@@ -143,7 +143,8 @@ async fn run(
     terminal.clear()?;
     terminal.draw(|f| ui::draw_shell(f, shell))?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
-    spawn_input_thread(tx.clone());
+    let gate = std::sync::Arc::new(InputGate::default());
+    spawn_input_thread(tx.clone(), gate.clone());
     {
         let tx = tx.clone();
         tokio::spawn(async move {
@@ -172,7 +173,11 @@ async fn run(
         }
         for ev in batch {
             for e in shell.handle_event(ev) {
-                tasks.run(e, shell, &cfg, &tx);
+                if let ShellEffect::RunEditor { path } = e {
+                    run_editor_suspended(terminal, &gate, &path, &tx);
+                } else {
+                    tasks.run(e, shell, &cfg, &tx);
+                }
             }
         }
         for e in shell.after_batch() {
@@ -204,6 +209,37 @@ async fn run(
         let _ = t.await;
     }
     Ok(())
+}
+
+/// 端末を元に戻して外部エディタを実行し、終わったら画面を作り直す。
+fn run_editor_suspended(
+    terminal: &mut ratatui::DefaultTerminal,
+    gate: &InputGate,
+    path: &std::path::Path,
+    tx: &UnboundedSender<AppEvent>,
+) {
+    let command = mcsrv_tui::server::config::editor_command(&|k| std::env::var(k).ok());
+    // 入力スレッドを止めてから端末を戻す (エディタのキー入力を横取りしない)
+    gate.pause();
+    let res = match ratatui::try_restore() {
+        Ok(()) => mcsrv_tui::server::config::run_editor(&command, path),
+        Err(e) => Err(format!("端末を戻せません: {e}")),
+    };
+    match ratatui::try_init() {
+        Ok(t) => *terminal = t,
+        Err(_) => {
+            // 画面を戻せないときは続行できない
+            let _ = tx.send(AppEvent::Key(ratatui::crossterm::event::KeyEvent::new(
+                ratatui::crossterm::event::KeyCode::Char('c'),
+                ratatui::crossterm::event::KeyModifiers::CONTROL,
+            )));
+        }
+    }
+    let _ = terminal.clear();
+    gate.resume();
+    let _ = tx.send(AppEvent::Config(
+        mcsrv_tui::tabs::config::ConfigMsg::EditorDone(res),
+    ));
 }
 
 #[derive(Default)]
@@ -378,6 +414,8 @@ impl Tasks {
                     });
                 });
             }
+            // 端末の退避が必要なので run() 側で処理する
+            ShellEffect::RunEditor { .. } => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {

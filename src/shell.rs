@@ -10,6 +10,7 @@ use crate::app::{App, Effect, Mode, Options};
 use crate::event::AppEvent;
 use crate::mods::Loader;
 use crate::server::{DirMode, ServerInfo, detect};
+use crate::tabs::config::ConfigTab;
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
 use crate::tabs::players::PlayersTab;
@@ -51,6 +52,7 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     v.push(TabId::Logs);
     v.push(TabId::Worlds);
     v.push(TabId::Players);
+    v.push(TabId::Config);
     v
 }
 
@@ -81,6 +83,7 @@ pub struct Shell {
     pub logs: LogsTab,
     pub worlds: WorldsTab,
     pub players: PlayersTab,
+    pub config: ConfigTab,
     pub server: ServerInfo,
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
@@ -140,6 +143,7 @@ impl Shell {
             logs: LogsTab::new(),
             worlds: WorldsTab::new(),
             players: PlayersTab::new(),
+            config: ConfigTab::new(),
             server,
             should_quit: false,
             help: false,
@@ -207,6 +211,7 @@ impl Shell {
             TabId::Logs => Some(&mut self.logs),
             TabId::Worlds => Some(&mut self.worlds),
             TabId::Players => Some(&mut self.players),
+            TabId::Config => Some(&mut self.config),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -218,6 +223,7 @@ impl Shell {
             TabId::Logs => Some(&self.logs),
             TabId::Worlds => Some(&self.worlds),
             TabId::Players => Some(&self.players),
+            TabId::Config => Some(&self.config),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -418,6 +424,11 @@ impl Shell {
             AppEvent::Worlds { generation, msg } => {
                 let mut out = self.out();
                 self.worlds.apply(generation, msg, &mut out);
+                self.apply_out(out)
+            }
+            AppEvent::Config(msg) => {
+                let mut out = self.out();
+                self.config.apply(msg, &mut out);
                 self.apply_out(out)
             }
             AppEvent::Log { generation, msg } => {
