@@ -101,9 +101,13 @@ async fn run(
     cfg: CheckConfig,
     image_protocol: ImageProtocol,
 ) -> Result<()> {
-    // 端末への問い合わせは、入力スレッドが stdin を読み始める前に済ませる
+    // 先に 1 フレーム描いて画面を見せる (picker は halfblocks の仮のまま)。
+    // 端末への問い合わせ (最大 1 秒) はそのあと、入力スレッドが stdin を読み始める前に済ませる。
+    terminal.draw(|f| ui::draw_shell(f, shell))?;
     shell.mods.picker = detect_picker(image_protocol);
     shell.mods.cache_dir = cache_dir();
+    terminal.clear()?;
+    terminal.draw(|f| ui::draw_shell(f, shell))?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
     spawn_input_thread(tx.clone());
     {
