@@ -1,5 +1,5 @@
-use mcmods_tui::api::{infer_loader, infer_mc_version, is_release_like};
-use mcmods_tui::mods::Loader;
+use mcsrv_tui::api::{infer_loader, infer_mc_version, is_release_like};
+use mcsrv_tui::mods::Loader;
 
 #[test]
 fn release_like() {

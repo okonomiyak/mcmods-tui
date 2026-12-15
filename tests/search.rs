@@ -1,8 +1,8 @@
 mod common;
 use common::*;
-use mcmods_tui::app::Mode;
+use mcsrv_tui::app::Mode;
 
-fn named_app(names: &[&str]) -> (tempfile::TempDir, mcmods_tui::app::App) {
+fn named_app(names: &[&str]) -> (tempfile::TempDir, mcsrv_tui::app::App) {
     let d = tempfile::tempdir().unwrap();
     for n in names {
         write_fabric(d.path(), &format!("{n}.jar"), n, "1.0");

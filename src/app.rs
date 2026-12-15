@@ -75,6 +75,9 @@ pub struct App {
     pub cli_loader: Option<Loader>,
     pub detected_mc: Option<String>,
     pub detected_loader: Option<Loader>,
+    /// サーバーディレクトリから検出した値 (CLI > これ > MOD からの推定)。
+    pub hint_mc: Option<String>,
+    pub hint_loader: Option<Loader>,
     pub offline: bool,
     pub generation: u64,
     pub show_help: bool,
@@ -209,6 +212,8 @@ impl App {
             cli_loader,
             detected_mc: None,
             detected_loader: None,
+            hint_mc: None,
+            hint_loader: None,
             offline: opts.offline,
             generation: 1,
             show_help: false,
@@ -239,16 +244,22 @@ impl App {
     // ---------- 表示用 ----------
 
     pub fn mc_display(&self) -> Option<&str> {
-        self.cli_mc.as_deref().or(self.detected_mc.as_deref())
+        self.cli_mc
+            .as_deref()
+            .or(self.hint_mc.as_deref())
+            .or(self.detected_mc.as_deref())
     }
 
     pub fn loader_display(&self) -> Option<Loader> {
-        self.cli_loader.or(self.detected_loader)
+        self.cli_loader
+            .or(self.hint_loader)
+            .or(self.detected_loader)
     }
 
     pub fn is_auto_detected(&self) -> bool {
-        (self.cli_mc.is_none() && self.detected_mc.is_some())
-            || (self.cli_loader.is_none() && self.detected_loader.is_some())
+        (self.cli_mc.is_none() && (self.hint_mc.is_some() || self.detected_mc.is_some()))
+            || (self.cli_loader.is_none()
+                && (self.hint_loader.is_some() || self.detected_loader.is_some()))
     }
 
     /// 右上タイトル用の文字列。
@@ -326,7 +337,7 @@ impl App {
         ))
     }
 
-    fn set_message(&mut self, text: impl Into<String>, error: bool) {
+    pub fn set_message(&mut self, text: impl Into<String>, error: bool) {
         self.message = Some(Message {
             text: text.into(),
             error,
@@ -438,7 +449,10 @@ impl App {
     pub fn handle_event(&mut self, ev: AppEvent) -> Option<Effect> {
         match ev {
             AppEvent::Key(k) => self.handle_key(k),
-            AppEvent::Resize => None,
+            AppEvent::Resize
+            | AppEvent::Overview { .. }
+            | AppEvent::Log { .. }
+            | AppEvent::Tick => None,
             AppEvent::Scanned { generation, result } => {
                 if generation != self.generation {
                     return None;

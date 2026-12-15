@@ -76,6 +76,11 @@ fn marker_line(e: &crate::mods::ModEntry) -> Line<'static> {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
+    draw_with(f, app, area, &[]);
+}
+
+/// 指定した領域に MOD タブを描く。`extra_help` はヘルプの先頭に足す行。
+pub fn draw_with(f: &mut Frame, app: &mut App, area: Rect, extra_help: &[&str]) {
     let [main, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     app.term_width = area.width;
 
@@ -90,7 +95,170 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_bottom(f, app, bottom);
     if app.show_help {
-        draw_help(f, area);
+        draw_help(f, area, extra_help, HELP_LINES);
+    }
+}
+
+/// タブ付きの全体を描く。
+pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
+    use crate::tabs::{Pane, TabId};
+    let area = f.area();
+    if !sh.multi_tab() {
+        // mods フォルダだけを開いたとき: 従来どおり MOD 一覧のみ
+        draw_with(f, &mut sh.mods, area, &[]);
+        return;
+    }
+    let [bar, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    draw_tab_bar(f, sh, bar);
+    let ctx = sh.draw_ctx();
+    match sh.active_tab() {
+        TabId::Mods => {
+            if sh.mods_missing {
+                let [main, bottom] =
+                    Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+                f.render_widget(
+                    Paragraph::new(vec![
+                        Line::from(""),
+                        Line::from(format!(
+                            "  mods フォルダがありません: {}",
+                            sh.mods_dir.display()
+                        )),
+                        Line::from("  フォルダを作ったあと r で読み込めます"),
+                    ])
+                    .block(Block::bordered().title(" MOD ")),
+                    main,
+                );
+                let msg = sh.mods.message.clone();
+                let (text, style) = match msg {
+                    Some(m) if m.error => (m.text, Style::new().fg(Color::Red)),
+                    Some(m) => (m.text, Style::new()),
+                    None => (
+                        "r:再読込 gt:次のタブ :q 終了".to_string(),
+                        Style::new().fg(Color::DarkGray),
+                    ),
+                };
+                f.render_widget(Paragraph::new(text).style(style), bottom);
+                if sh.mods.show_help {
+                    draw_help(f, body, crate::shell::GLOBAL_HELP, HELP_LINES);
+                }
+            } else {
+                draw_with(f, &mut sh.mods, body, crate::shell::GLOBAL_HELP);
+            }
+        }
+        id => {
+            let [main, bottom] =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+            let help = sh.help;
+            let input = sh.input.clone();
+            let message = sh.message.clone();
+            let tick_hint;
+            let (hint, ruler, captures, help_lines) = {
+                let p = sh.pane_ref(id).expect("pane");
+                tick_hint = p.hint();
+                (
+                    tick_hint.clone(),
+                    p.ruler(),
+                    p.captures_input(),
+                    p.help_lines(),
+                )
+            };
+            let showcmd = {
+                let mut s = sh.count.map(|c| c.to_string()).unwrap_or_default();
+                if let Some(p) = sh.prefix {
+                    s.push(p);
+                }
+                s
+            };
+            match id {
+                TabId::Overview => sh.overview.draw(f, main, &ctx),
+                TabId::Settings => sh.settings.draw(f, main, &ctx),
+                TabId::Logs => sh.logs.draw(f, main, &ctx),
+                TabId::Mods => {}
+            }
+            draw_pane_bottom(f, bottom, &hint, &ruler, &showcmd, captures, input, message);
+            if help {
+                draw_help(f, body, crate::shell::GLOBAL_HELP, help_lines);
+            }
+        }
+    }
+}
+
+fn draw_tab_bar(f: &mut Frame, sh: &crate::shell::Shell, area: Rect) {
+    let mut spans = Vec::new();
+    for (i, t) in sh.tabs.iter().enumerate() {
+        let mut label = format!(" {}:{}", i + 1, t.label());
+        if *t == crate::tabs::TabId::Settings && sh.settings.is_dirty() {
+            label.push_str(" [+]");
+        }
+        label.push(' ');
+        let style = if i == sh.active {
+            Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else {
+            Style::new().fg(Color::DarkGray)
+        };
+        spans.push(Span::styled(label, style));
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled(
+        format!(" {}", sh.dir.display()),
+        Style::new().fg(Color::DarkGray),
+    ));
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_pane_bottom(
+    f: &mut Frame,
+    area: Rect,
+    hint: &str,
+    ruler: &str,
+    showcmd: &str,
+    captures: bool,
+    input: Option<crate::shell::InputState>,
+    message: Option<crate::shell::ShellMessage>,
+) {
+    let ruler_w = (ruler.chars().count() as u16 + 2).min(area.width);
+    let show_w = 6u16.min(area.width.saturating_sub(ruler_w));
+    let [left, mid, right] = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Length(show_w),
+        Constraint::Length(ruler_w),
+    ])
+    .areas(area);
+    let mut cursor_x = None;
+    let (text, style) = if captures {
+        (
+            hint.to_string(),
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )
+    } else if let Some(inp) = input {
+        let lead = match inp.kind {
+            crate::shell::InputKind::Command => ':',
+            crate::shell::InputKind::Search { forward: true } => '/',
+            crate::shell::InputKind::Search { forward: false } => '?',
+        };
+        let s = format!("{lead}{}", inp.text);
+        cursor_x = Some(Line::from(s.clone()).width());
+        (s, Style::new())
+    } else if let Some(m) = message {
+        (
+            m.text,
+            if m.error {
+                Style::new().fg(Color::Red)
+            } else {
+                Style::new()
+            },
+        )
+    } else {
+        (hint.to_string(), Style::new().fg(Color::DarkGray))
+    };
+    f.render_widget(Paragraph::new(text).style(style), left);
+    f.render_widget(Paragraph::new(showcmd.to_string()), mid);
+    f.render_widget(Paragraph::new(ruler.to_string()).right_aligned(), right);
+    if let Some(w) = cursor_x
+        && left.width > 0
+    {
+        f.set_cursor_position((left.x + (w as u16).min(left.width - 1), left.y));
     }
 }
 
@@ -387,9 +555,10 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-fn draw_help(f: &mut Frame, area: Rect) {
+pub fn draw_help(f: &mut Frame, area: Rect, first: &[&str], second: &[&str]) {
+    let all: Vec<&str> = first.iter().chain(second.iter()).copied().collect();
     let w = 86u16.min(area.width);
-    let h = (HELP_LINES.len() as u16 + 2).min(area.height);
+    let h = (all.len() as u16 + 2).min(area.height);
     let [_, mid, _] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(h),
@@ -403,7 +572,7 @@ fn draw_help(f: &mut Frame, area: Rect) {
     ])
     .areas(mid);
     f.render_widget(Clear, popup);
-    let lines: Vec<Line> = HELP_LINES
+    let lines: Vec<Line> = all
         .iter()
         .map(|l| {
             if l.starts_with(' ') || l.is_empty() {

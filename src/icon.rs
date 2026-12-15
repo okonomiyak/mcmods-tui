@@ -70,10 +70,10 @@ pub fn cache_dir_with(
 ) -> Option<PathBuf> {
     let non_empty = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(PathBuf::from);
     if windows {
-        return non_empty(local_app_data).map(|p| p.join("mcmods-tui").join("icons"));
+        return non_empty(local_app_data).map(|p| p.join("mcsrv-tui").join("icons"));
     }
     let base = non_empty(xdg_cache_home).or_else(|| non_empty(home).map(|h| h.join(".cache")))?;
-    Some(base.join("mcmods-tui").join("icons"))
+    Some(base.join("mcsrv-tui").join("icons"))
 }
 
 pub fn cache_dir() -> Option<PathBuf> {
@@ -142,14 +142,22 @@ pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     })
 }
 
-/// リモートから取得する (ディスクキャッシュ優先)。API キーは送らない。
-pub async fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Vec<u8>, String> {
+/// リモートから取得してデコードする (ディスクキャッシュ優先)。API キーは送らない。
+/// キャッシュへはデコードに成功したバイト列だけを書く。壊れたキャッシュは削除して再取得する。
+pub async fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<DynamicImage, String> {
     let cached = cache_dir.map(|d| d.join(cache_file_name(url)));
     if let Some(p) = &cached
         && let Ok(b) = std::fs::read(p)
-        && !b.is_empty()
     {
-        return Ok(b);
+        let img = tokio::task::spawn_blocking(move || decode(&b))
+            .await
+            .ok()
+            .flatten();
+        if let Some(img) = img {
+            return Ok(img);
+        }
+        // 壊れたキャッシュ: 削除してキャッシュミス扱い
+        let _ = std::fs::remove_file(p);
     }
     let client = build_client_with_timeout(url, 15).map_err(|e| e.to_string())?;
     let resp = client
@@ -160,10 +168,16 @@ pub async fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Vec<u8>
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
     if bytes.len() as u64 > MAX_ICON_BYTES {
         return Err("アイコンが大きすぎます".into());
     }
+    let raw = bytes.clone();
+    let img = tokio::task::spawn_blocking(move || decode(&raw))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| "画像として読み込めません".to_string())?;
     if let Some(p) = cached {
         // 書き込みに失敗してもキャッシュされないだけ
         if let Some(dir) = p.parent()
@@ -175,7 +189,7 @@ pub async fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Vec<u8>
             }
         }
     }
-    Ok(bytes.to_vec())
+    Ok(img)
 }
 
 /// jar 内 → リモート の順に探してデコードする。
@@ -200,14 +214,7 @@ pub async fn load_icon(req: IconRequest) -> IconOutcome {
     }
     if let Some(url) = req.icon_url.clone() {
         let cache = req.cache_dir.clone();
-        let fetched = fetch_remote(&url, cache.as_deref()).await;
-        let img = match fetched {
-            Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes))
-                .await
-                .ok()
-                .flatten(),
-            Err(_) => None,
-        };
+        let img = fetch_remote(&url, cache.as_deref()).await.ok();
         match img {
             Some(img) => out.image = Some(Arc::new(img)),
             None => out.failed_url = Some(url),
@@ -298,20 +305,20 @@ mod tests {
     fn cache_dir_rules() {
         assert_eq!(
             cache_dir_with(false, Some("/x/cache"), Some("/home/u"), None),
-            Some(PathBuf::from("/x/cache/mcmods-tui/icons"))
+            Some(PathBuf::from("/x/cache/mcsrv-tui/icons"))
         );
         assert_eq!(
             cache_dir_with(false, None, Some("/home/u"), None),
-            Some(PathBuf::from("/home/u/.cache/mcmods-tui/icons"))
+            Some(PathBuf::from("/home/u/.cache/mcsrv-tui/icons"))
         );
         assert_eq!(
             cache_dir_with(false, Some(""), Some("/home/u"), None),
-            Some(PathBuf::from("/home/u/.cache/mcmods-tui/icons"))
+            Some(PathBuf::from("/home/u/.cache/mcsrv-tui/icons"))
         );
         assert_eq!(cache_dir_with(false, None, None, None), None);
         assert_eq!(
             cache_dir_with(true, Some("/ignored"), Some("/ignored"), Some("C:\\L")),
-            Some(PathBuf::from("C:\\L").join("mcmods-tui").join("icons"))
+            Some(PathBuf::from("C:\\L").join("mcsrv-tui").join("icons"))
         );
         assert_eq!(cache_dir_with(true, None, None, None), None);
     }

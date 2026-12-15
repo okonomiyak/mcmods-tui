@@ -556,7 +556,7 @@ mod tests {
         );
         // User-Agent is sent on downloads too
         let req = &mr.find("/dl/sodium-2.0.jar")[0];
-        assert!(req.headers["user-agent"].starts_with("okonomiyak/mcmods-tui/"));
+        assert!(req.headers["user-agent"].starts_with("okonomiyak/mcsrv-tui/"));
     }
 
     #[tokio::test]

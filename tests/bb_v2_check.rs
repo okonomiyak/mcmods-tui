@@ -2,10 +2,10 @@
 mod common;
 
 use common::*;
-use mcmods_tui::api::{
+use mcsrv_tui::api::{
     CheckConfig, CheckItem, CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus, run_check,
 };
-use mcmods_tui::mods::Loader;
+use mcsrv_tui::mods::Loader;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 

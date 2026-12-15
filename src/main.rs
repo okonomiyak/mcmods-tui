@@ -2,23 +2,30 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use mcmods_tui::api::{CheckConfig, run_check};
-use mcmods_tui::app::{App, Effect, Options};
-use mcmods_tui::event::{AppEvent, spawn_input_thread};
-use mcmods_tui::export::{ExportFormat, run_cli};
-use mcmods_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
-use mcmods_tui::mods::{Loader, scan_dir};
-use mcmods_tui::ui;
-use mcmods_tui::update::{UpdateMsg, run_updates};
+use mcsrv_tui::api::{CheckConfig, run_check};
+use mcsrv_tui::app::{Effect, Options};
+use mcsrv_tui::event::{AppEvent, spawn_input_thread};
+use mcsrv_tui::export::{ExportFormat, run_cli};
+use mcsrv_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
+use mcsrv_tui::mods::{Loader, scan_dir};
+use mcsrv_tui::server::logs::{list_sources, load, poll};
+use mcsrv_tui::server::overview::{compute_sizes, gather_quick, probe_status};
+use mcsrv_tui::server::{DirMode, classify, detect};
+use mcsrv_tui::shell::Shell;
+use mcsrv_tui::tabs::ShellEffect;
+use mcsrv_tui::tabs::logview::LogMsg;
+use mcsrv_tui::tabs::overview::OverviewMsg;
+use mcsrv_tui::ui;
+use mcsrv_tui::update::{UpdateMsg, run_updates};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
-/// Minecraft サーバーの mods フォルダを管理する TUI
+/// Minecraft サーバーディレクトリを管理する TUI
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Cli {
-    /// mods フォルダ
-    #[arg(default_value = "mods")]
+    /// サーバーのディレクトリ (mods フォルダそのものを指定すると MOD 一覧だけを開く)
+    #[arg(default_value = ".")]
     dir: PathBuf,
     /// 更新チェック対象の Minecraft バージョン (省略時は自動推定)
     #[arg(long)]
@@ -55,16 +62,26 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     if !cli.dir.is_dir() {
         bail!(
-            "{} はフォルダではありません (mods フォルダを指定してください)",
+            "{} はフォルダではありません (サーバーのフォルダか mods フォルダを指定してください)",
             cli.dir.display()
         );
     }
-    let cfg = CheckConfig::new(cli.mc_version.clone(), cli.loader);
+    let mode = classify(&cli.dir);
+    let (mods_dir, server) = match mode {
+        DirMode::Server => (cli.dir.join("mods"), detect(&cli.dir)),
+        DirMode::ModsOnly => (cli.dir.clone(), mcsrv_tui::server::ServerInfo::unknown()),
+    };
+    // 更新チェックの対象: CLI > サーバーから検出 > MOD からの推定
+    let cfg = CheckConfig::new(
+        cli.mc_version.clone().or(server.mc_version.clone()),
+        cli.loader.or(server.kind.loader()),
+    );
     if let Some(fmt) = cli.export {
-        return run_cli(&cli.dir, &cfg, cli.offline, fmt, cli.output.as_deref()).await;
+        return run_cli(&mods_dir, &cfg, cli.offline, fmt, cli.output.as_deref()).await;
     }
-    let mut app = App::new(
+    let mut shell = Shell::new(
         cli.dir.clone(),
+        mode,
         cli.mc_version,
         cli.loader,
         Options {
@@ -73,29 +90,45 @@ async fn main() -> Result<()> {
     );
 
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, &mut app, cfg, cli.image_protocol).await;
+    let result = run(&mut terminal, &mut shell, cfg, cli.image_protocol).await;
     ratatui::restore();
     result
 }
 
 async fn run(
     terminal: &mut ratatui::DefaultTerminal,
-    app: &mut App,
+    shell: &mut Shell,
     cfg: CheckConfig,
     image_protocol: ImageProtocol,
 ) -> Result<()> {
-    // 端末への問い合わせは、入力スレッドが stdin を読み始める前に済ませる
-    app.picker = detect_picker(image_protocol);
-    app.cache_dir = cache_dir();
+    // 先に 1 フレーム描いて画面を見せる (picker は halfblocks の仮のまま)。
+    // 端末への問い合わせ (最大 1 秒) はそのあと、入力スレッドが stdin を読み始める前に済ませる。
+    terminal.draw(|f| ui::draw_shell(f, shell))?;
+    shell.mods.picker = detect_picker(image_protocol);
+    shell.mods.cache_dir = cache_dir();
+    terminal.clear()?;
+    terminal.draw(|f| ui::draw_shell(f, shell))?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
     spawn_input_thread(tx.clone());
-    spawn_scan(app.dir.clone(), app.generation, tx.clone());
-    let mut check_task: Option<JoinHandle<()>> = None;
-    let mut update_task: Option<JoinHandle<()>> = None;
-    let mut icon_task: Option<JoinHandle<()>> = None;
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let mut iv = tokio::time::interval(std::time::Duration::from_millis(500));
+            loop {
+                iv.tick().await;
+                if tx.send(AppEvent::Tick).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut tasks = Tasks::default();
+    for e in shell.start() {
+        tasks.run(e, shell, &cfg, &tx);
+    }
 
     loop {
-        terminal.draw(|f| ui::draw(f, app))?;
+        terminal.draw(|f| ui::draw_shell(f, shell))?;
         let Some(first) = rx.recv().await else {
             break;
         };
@@ -104,69 +137,144 @@ async fn run(
             batch.push(ev);
         }
         for ev in batch {
-            match app.handle_event(ev) {
-                None => {}
-                Some(Effect::Reload) => {
-                    if let Some(t) = check_task.take() {
-                        t.abort();
-                    }
-                    spawn_scan(app.dir.clone(), app.generation, tx.clone());
-                }
-                Some(Effect::LoadIcon(req)) => {
-                    start_icon(&mut icon_task, req, tx.clone());
-                }
-                Some(Effect::StartUpdate {
-                    generation,
-                    dir,
-                    jobs,
-                    known_projects,
-                }) => {
-                    let cfg = cfg.clone();
-                    let tx = tx.clone();
-                    update_task = Some(tokio::spawn(async move {
-                        run_updates(&cfg, &dir, jobs, known_projects, &|msg: UpdateMsg| {
-                            let _ = tx.send(AppEvent::Update { generation, msg });
-                        })
-                        .await;
-                    }));
-                }
-                Some(Effect::StartCheck { generation, items }) => {
-                    let cfg = cfg.clone();
-                    let tx = tx.clone();
-                    check_task = Some(tokio::spawn(async move {
-                        run_check(&cfg, items, &|msg| {
-                            let _ = tx.send(AppEvent::Check { generation, msg });
-                        })
-                        .await;
-                    }));
-                }
+            for e in shell.handle_event(ev) {
+                tasks.run(e, shell, &cfg, &tx);
             }
         }
-        if let Some(Effect::LoadIcon(req)) = app.icon_request() {
-            start_icon(&mut icon_task, req, tx.clone());
+        for e in shell.after_batch() {
+            tasks.run(e, shell, &cfg, &tx);
         }
-        if app.should_quit {
+        if shell.should_quit {
             break;
         }
     }
-    if let Some(t) = icon_task.take() {
+    if let Some(t) = tasks.icon.take() {
         t.abort();
     }
     // 更新の適用中に終了する場合は、ファイルが中途半端にならないよう完了を待つ
-    if app.updating
-        && let Some(t) = update_task.take()
+    if shell.mods.updating
+        && let Some(t) = tasks.update.take()
     {
-        app.progress = "更新の完了を待っています…".into();
-        terminal.draw(|f| ui::draw(f, app))?;
+        shell.mods.progress = "更新の完了を待っています…".into();
+        terminal.draw(|f| ui::draw_shell(f, shell))?;
         let _ = t.await;
     }
     Ok(())
 }
 
+#[derive(Default)]
+struct Tasks {
+    check: Option<JoinHandle<()>>,
+    update: Option<JoinHandle<()>>,
+    icon: Option<JoinHandle<()>>,
+}
+
+impl Tasks {
+    fn run(
+        &mut self,
+        effect: ShellEffect,
+        shell: &Shell,
+        cfg: &CheckConfig,
+        tx: &UnboundedSender<AppEvent>,
+    ) {
+        match effect {
+            ShellEffect::Mods(Effect::Reload) => {
+                if let Some(t) = self.check.take() {
+                    t.abort();
+                }
+                spawn_scan(shell.mods.dir.clone(), shell.mods.generation, tx.clone());
+            }
+            ShellEffect::Mods(Effect::LoadIcon(req)) => {
+                start_icon(&mut self.icon, req, tx.clone());
+            }
+            ShellEffect::Mods(Effect::StartUpdate {
+                generation,
+                dir,
+                jobs,
+                known_projects,
+            }) => {
+                let cfg = cfg.clone();
+                let tx = tx.clone();
+                self.update = Some(tokio::spawn(async move {
+                    run_updates(&cfg, &dir, jobs, known_projects, &|msg: UpdateMsg| {
+                        let _ = tx.send(AppEvent::Update { generation, msg });
+                    })
+                    .await;
+                }));
+            }
+            ShellEffect::Mods(Effect::StartCheck { generation, items }) => {
+                let cfg = cfg.clone();
+                let tx = tx.clone();
+                self.check = Some(tokio::spawn(async move {
+                    run_check(&cfg, items, &|msg| {
+                        let _ = tx.send(AppEvent::Check { generation, msg });
+                    })
+                    .await;
+                }));
+            }
+            ShellEffect::LoadOverview { generation, dir } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let send = |msg| {
+                        let _ = tx.send(AppEvent::Overview { generation, msg });
+                    };
+                    let quick = gather_quick(&dir);
+                    let level = quick.level_name.clone();
+                    send(OverviewMsg::Quick(Box::new(quick)));
+                    send(OverviewMsg::Sizes(compute_sizes(&dir, &level)));
+                });
+            }
+            ShellEffect::ProbeStatus {
+                generation,
+                dir,
+                level,
+                port,
+            } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let st = probe_status(&dir, &level, port);
+                    let _ = tx.send(AppEvent::Overview {
+                        generation,
+                        msg: OverviewMsg::Status(st),
+                    });
+                });
+            }
+            ShellEffect::ListLogs { generation, dir } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(AppEvent::Log {
+                        generation,
+                        msg: LogMsg::Sources(list_sources(&dir)),
+                    });
+                });
+            }
+            ShellEffect::LoadLog { generation, source } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let res = load(&source.path).map_err(|e| e.to_string());
+                    let _ = tx.send(AppEvent::Log {
+                        generation,
+                        msg: LogMsg::Loaded(res),
+                    });
+                });
+            }
+            ShellEffect::PollLog { generation, state } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(AppEvent::Log {
+                        generation,
+                        msg: LogMsg::Polled(poll(&state)),
+                    });
+                });
+            }
+        }
+    }
+}
+
 /// 古いアイコン取得は中止して、新しい取得を始める。
 fn start_icon(
     task: &mut Option<JoinHandle<()>>,
-    req: mcmods_tui::icon::IconRequest,
+    req: mcsrv_tui::icon::IconRequest,
     tx: UnboundedSender<AppEvent>,
 ) {
     if let Some(t) = task.take() {

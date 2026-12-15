@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mcmods_tui::app::Mode;
+use mcsrv_tui::app::Mode;
 
 #[test]
 fn visual_range_follows_movement_both_directions() {
@@ -133,7 +133,7 @@ fn undo_survives_reload_resort() {
     write_fabric(d.path(), "b.jar", "Beta", "1");
     let mut app = app_for(d.path());
     keys(&mut app, "<Space>");
-    app.set_entries(mcmods_tui::mods::scan_dir(d.path()).unwrap());
+    app.set_entries(mcsrv_tui::mods::scan_dir(d.path()).unwrap());
     keys(&mut app, "u");
     let disk = names_on_disk(d.path());
     assert_eq!(disk, vec!["a.jar", "b.jar"]);

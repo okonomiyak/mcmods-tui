@@ -5,10 +5,10 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::mods::testutil::build_jar_bytes;
+use mcsrv_tui::mods::testutil::build_jar_bytes;
 use serde_json::json;
 
-fn missing(app: &mcmods_tui::app::App, name: &str) -> Vec<String> {
+fn missing(app: &mcsrv_tui::app::App, name: &str) -> Vec<String> {
     let mut v = entry(app, name).missing_deps.clone();
     v.sort();
     v
@@ -475,7 +475,7 @@ fn deps_recomputed_after_reload_and_marker_rendering() {
         d.path().join("b_lib.jar"),
     )
     .unwrap();
-    let entries = mcmods_tui::mods::scan_dir(d.path()).unwrap();
+    let entries = mcsrv_tui::mods::scan_dir(d.path()).unwrap();
     app.set_entries(entries);
     assert!(entry(&app, "app").missing_deps.is_empty());
 }

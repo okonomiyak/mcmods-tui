@@ -1,12 +1,12 @@
 mod common;
 use common::*;
-use mcmods_tui::api::{
+use mcsrv_tui::api::{
     CheckConfig, CheckItem, CheckMsg, ProjectInfo, Source, UpdateInfo, UpdateStatus, run_check,
 };
-use mcmods_tui::mods::metadata::parse_jar;
-use mcmods_tui::mods::testutil::{build_jar, build_jar_bytes};
-use mcmods_tui::mods::{Loader, scan_dir};
-use mcmods_tui::view::{Filter, SortKey};
+use mcsrv_tui::mods::metadata::parse_jar;
+use mcsrv_tui::mods::testutil::{build_jar, build_jar_bytes};
+use mcsrv_tui::mods::{Loader, scan_dir};
+use mcsrv_tui::view::{Filter, SortKey};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
@@ -176,7 +176,7 @@ fn dir_with(files: &[(&str, Vec<u8>)]) -> tempfile::TempDir {
     d
 }
 
-fn idx(app: &mcmods_tui::app::App, name: &str) -> usize {
+fn idx(app: &mcsrv_tui::app::App, name: &str) -> usize {
     app.entries.iter().position(|e| e.name == name).unwrap()
 }
 
@@ -238,10 +238,10 @@ fn bottom_line_shows_missing_deps() {
     assert!(out.contains("⚠"));
 }
 
-fn render_text(app: &mut mcmods_tui::app::App, w: u16, h: u16) -> String {
+fn render_text(app: &mut mcsrv_tui::app::App, w: u16, h: u16) -> String {
     use ratatui::{Terminal, backend::TestBackend};
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    term.draw(|f| mcmods_tui::ui::draw(f, app)).unwrap();
+    term.draw(|f| mcsrv_tui::ui::draw(f, app)).unwrap();
     let buf = term.backend().buffer().clone();
     let mut s = String::new();
     for y in 0..h {
@@ -262,7 +262,7 @@ fn render_text(app: &mut mcmods_tui::app::App, w: u16, h: u16) -> String {
 
 // ---------- disable guard ----------
 
-fn guard_app() -> (tempfile::TempDir, mcmods_tui::app::App) {
+fn guard_app() -> (tempfile::TempDir, mcsrv_tui::app::App) {
     let d = dir_with(&[
         ("sodium.jar", fabric("sodium", &[], &[])),
         ("sodium-extra.jar", fabric("sodium-extra", &["sodium"], &[])),
@@ -272,7 +272,7 @@ fn guard_app() -> (tempfile::TempDir, mcmods_tui::app::App) {
     (d, app)
 }
 
-fn guard_names(app: &mcmods_tui::app::App) -> Vec<(String, bool)> {
+fn guard_names(app: &mcsrv_tui::app::App) -> Vec<(String, bool)> {
     app.entries
         .iter()
         .map(|e| (e.name.clone(), e.enabled))
@@ -362,7 +362,7 @@ fn range_disabling_only_provider_prompts_and_lists_dependents() {
 
 // ---------- filter / sort ----------
 
-fn filter_app() -> (tempfile::TempDir, mcmods_tui::app::App) {
+fn filter_app() -> (tempfile::TempDir, mcsrv_tui::app::App) {
     let d = dir_with(&[
         ("a.jar", fabric("a", &[], &[])),
         ("b.jar.disabled", fabric("b", &[], &[])),
@@ -383,7 +383,7 @@ fn filter_app() -> (tempfile::TempDir, mcmods_tui::app::App) {
     (d, app)
 }
 
-fn visible(app: &mcmods_tui::app::App) -> Vec<String> {
+fn visible(app: &mcsrv_tui::app::App) -> Vec<String> {
     app.view
         .iter()
         .map(|&i| app.entries[i].name.clone())
@@ -705,7 +705,7 @@ fn app_applies_project_and_update_info_messages() {
     let mut app = app_for(d.path());
     let sha = app.entries[0].sha1.clone();
     app.entries[0].update = UpdateStatus::Pending;
-    app.handle_event(mcmods_tui::event::AppEvent::Check {
+    app.handle_event(mcsrv_tui::event::AppEvent::Check {
         generation: app.generation,
         msg: CheckMsg::Project {
             sha1: sha.clone(),
@@ -719,7 +719,7 @@ fn app_applies_project_and_update_info_messages() {
     });
     assert!(app.entries[0].client_only);
     assert_eq!(app.entries[0].project.as_ref().unwrap().slug, "s");
-    app.handle_event(mcmods_tui::event::AppEvent::Check {
+    app.handle_event(mcsrv_tui::event::AppEvent::Check {
         generation: app.generation,
         msg: CheckMsg::Status(
             sha.clone(),
@@ -729,7 +729,7 @@ fn app_applies_project_and_update_info_messages() {
             },
         ),
     });
-    app.handle_event(mcmods_tui::event::AppEvent::Check {
+    app.handle_event(mcsrv_tui::event::AppEvent::Check {
         generation: app.generation,
         msg: CheckMsg::Update(
             sha,

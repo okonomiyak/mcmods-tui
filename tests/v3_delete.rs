@@ -5,10 +5,10 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{DownloadFile, Source, UpdateInfo, UpdateStatus};
-use mcmods_tui::app::{App, Effect};
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::update::run_updates;
+use mcsrv_tui::api::{DownloadFile, Source, UpdateInfo, UpdateStatus};
+use mcsrv_tui::app::{App, Effect};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::update::run_updates;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -124,7 +124,7 @@ fn visual_d_and_colon_d() {
     );
     keys(&mut app, "y");
     assert_eq!(names(&app), ["a", "d"]);
-    assert_eq!(app.mode, mcmods_tui::app::Mode::Normal);
+    assert_eq!(app.mode, mcsrv_tui::app::Mode::Normal);
     keys(&mut app, ":d<CR>");
     assert_eq!(
         prompt(&app).unwrap(),
@@ -376,7 +376,7 @@ async fn interleaves_with_update_history_and_is_refused_while_updating() {
             file: Some(DownloadFile {
                 url: format!("{}/dl/a", srv.base),
                 filename: "a-2.jar".into(),
-                sha1: Some(mcmods_tui::mods::hash::sha1_hex(&newa)),
+                sha1: Some(mcsrv_tui::mods::hash::sha1_hex(&newa)),
             }),
             dependencies: vec![],
         });
@@ -400,7 +400,7 @@ async fn interleaves_with_update_history_and_is_refused_while_updating() {
             known_projects,
         } = eff
         {
-            let cfg = mcmods_tui::api::CheckConfig {
+            let cfg = mcsrv_tui::api::CheckConfig {
                 mc_version: None,
                 loader: None,
                 curseforge_key: None,
@@ -447,7 +447,7 @@ fn delete_rendering_shows_prompt() {
 fn render_text(app: &mut App, w: u16, h: u16) -> String {
     use ratatui::{Terminal, backend::TestBackend};
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    term.draw(|f| mcmods_tui::ui::draw(f, app)).unwrap();
+    term.draw(|f| mcsrv_tui::ui::draw(f, app)).unwrap();
     let buf = term.backend().buffer().clone();
     let mut s = String::new();
     for y in 0..h {

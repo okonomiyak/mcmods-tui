@@ -1,0 +1,177 @@
+//! タブの枠組み。新しいタブは `Pane` を実装し、`TabId` と `Shell` に登録する。
+
+pub mod logview;
+pub mod overview;
+pub mod settings;
+
+use std::path::PathBuf;
+
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+
+use crate::server::logs::{FollowState, LogSource};
+
+/// タブの種類。表示順は `TabId::ALL` の順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabId {
+    Overview,
+    Mods,
+    Settings,
+    Logs,
+}
+
+impl TabId {
+    pub const ALL: [TabId; 4] = [TabId::Overview, TabId::Mods, TabId::Settings, TabId::Logs];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TabId::Overview => "概要",
+            TabId::Mods => "MOD",
+            TabId::Settings => "設定",
+            TabId::Logs => "ログ",
+        }
+    }
+}
+
+/// Shell が実行する副作用 (main が実行する)。
+#[derive(Debug)]
+pub enum ShellEffect {
+    /// MOD タブの副作用。
+    Mods(crate::app::Effect),
+    /// 概要の収集 (すぐ分かる情報 → サイズ)。
+    LoadOverview { generation: u64, dir: PathBuf },
+    /// 起動状態の確認。
+    ProbeStatus {
+        generation: u64,
+        dir: PathBuf,
+        level: String,
+        port: u16,
+    },
+    /// ログ一覧の取得。
+    ListLogs { generation: u64, dir: PathBuf },
+    /// ログの読み込み。
+    LoadLog { generation: u64, source: LogSource },
+    /// ログの追記確認。
+    PollLog { generation: u64, state: FollowState },
+}
+
+/// タブ側の処理から Shell へ返すもの。
+#[derive(Debug)]
+pub struct Out {
+    pub dir: PathBuf,
+    /// サーバーが (推定で) 起動中か。
+    pub running: bool,
+    pub effects: Vec<ShellEffect>,
+    pub message: Option<(String, bool)>,
+}
+
+impl Out {
+    pub fn new(dir: PathBuf, running: bool) -> Self {
+        Self {
+            dir,
+            running,
+            effects: Vec::new(),
+            message: None,
+        }
+    }
+    pub fn info(&mut self, s: impl Into<String>) {
+        self.message = Some((s.into(), false));
+    }
+    pub fn error(&mut self, s: impl Into<String>) {
+        self.message = Some((s.into(), true));
+    }
+}
+
+/// 描画時に各タブへ渡す共通情報。
+#[derive(Debug, Clone)]
+pub struct DrawCtx {
+    /// (総数, 有効, 無効, 更新あり)
+    pub mod_counts: (usize, usize, usize, usize),
+    pub mods_missing: bool,
+    pub mods_loaded: bool,
+}
+
+pub trait Pane {
+    /// 通常のキー処理を奪うか (値の編集・ピッカーなど)。
+    fn captures_input(&self) -> bool {
+        false
+    }
+    fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out);
+    /// `gg` / `:{n}`
+    fn goto_line(&mut self, _n: usize) {}
+    /// `:` コマンド。扱ったら true。
+    fn command(&mut self, _cmd: &str, _out: &mut Out) -> bool {
+        false
+    }
+    fn search(&mut self, _pat: &str, _forward: bool, _out: &mut Out) {}
+    fn search_next(&mut self, _reverse: bool, _count: usize, _out: &mut Out) {}
+    /// `/` `?` で検索できるタブか。
+    fn searchable(&self) -> bool {
+        false
+    }
+    /// `z` など Shell が扱わないプレフィックスの 2 文字目。
+    fn on_prefixed(&mut self, _prefix: char, _key: KeyEvent, _count: Option<usize>) {}
+    fn on_activate(&mut self, _out: &mut Out) {}
+    /// 未保存の変更があるか。
+    fn dirty(&self) -> bool {
+        false
+    }
+    /// 下部のヒント。
+    fn hint(&self) -> String;
+    /// 右下のルーラー。
+    fn ruler(&self) -> String {
+        String::new()
+    }
+    fn help_lines(&self) -> &'static [&'static str];
+    fn draw(&mut self, f: &mut Frame, area: Rect, ctx: &DrawCtx);
+}
+
+/// カーソル移動 (j/k/G/Ctrl-d など)。移動先を返す。対象外のキーは None。
+pub fn nav(
+    cursor: usize,
+    len: usize,
+    rows: usize,
+    key: &KeyEvent,
+    count: Option<usize>,
+) -> Option<usize> {
+    if len == 0 {
+        return match key.code {
+            KeyCode::Char('j' | 'k' | 'G') | KeyCode::Down | KeyCode::Up => Some(0),
+            _ => None,
+        };
+    }
+    let last = len - 1;
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let half = (rows / 2).max(1);
+    let page = rows.saturating_sub(2).max(1);
+    let n = count.unwrap_or(1).max(1);
+    let down = |by: usize| cursor.saturating_add(by).min(last);
+    let up = |by: usize| cursor.saturating_sub(by);
+    Some(match key.code {
+        KeyCode::Char('d') if ctrl => down(half),
+        KeyCode::Char('u') if ctrl => up(half),
+        KeyCode::Char('f') if ctrl => down(page),
+        KeyCode::Char('b') if ctrl => up(page),
+        KeyCode::PageDown => down(page),
+        KeyCode::PageUp => up(page),
+        KeyCode::Char('j') | KeyCode::Down if !ctrl => down(n),
+        KeyCode::Char('k') | KeyCode::Up if !ctrl => up(n),
+        KeyCode::Char('G') => count.map_or(last, |c| c.saturating_sub(1).min(last)),
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        _ => return None,
+    })
+}
+
+/// ビューポートの先頭行を、カーソルが見えるように調整する。
+pub fn scroll_into_view(top: usize, cursor: usize, rows: usize, len: usize) -> usize {
+    let rows = rows.max(1);
+    let mut top = top;
+    if cursor < top {
+        top = cursor;
+    } else if cursor >= top + rows {
+        top = cursor + 1 - rows;
+    }
+    top.min(len.saturating_sub(rows.min(len)))
+}

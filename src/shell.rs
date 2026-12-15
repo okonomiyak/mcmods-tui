@@ -1,0 +1,640 @@
+//! タブ全体の状態とキー処理。端末に依存しないのでテストできる。
+//!
+//! MOD タブは従来の `App` をそのまま使う。それ以外のタブは `Pane` を実装した構造体。
+
+use std::path::PathBuf;
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::app::{App, Effect, Mode, Options};
+use crate::event::AppEvent;
+use crate::mods::Loader;
+use crate::server::{DirMode, ServerInfo, detect};
+use crate::tabs::logview::LogsTab;
+use crate::tabs::overview::OverviewTab;
+use crate::tabs::settings::{E37, SettingsTab};
+use crate::tabs::{DrawCtx, Out, Pane, ShellEffect, TabId};
+
+/// 非 MOD タブのコマンドライン入力。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputKind {
+    Command,
+    Search { forward: bool },
+}
+
+#[derive(Debug, Clone)]
+pub struct InputState {
+    pub kind: InputKind,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShellMessage {
+    pub text: String,
+    pub error: bool,
+}
+
+/// グローバルなヘルプ (タブ切り替え)。
+pub const GLOBAL_HELP: &[&str] = &[
+    "タブ (全タブ共通)",
+    "  gt / gT / Tab / Shift-Tab   次 / 前のタブ (3gt で 3 番目へ)",
+    "  :tab N / :tabn / :tabp      タブを移動 (:tabfirst :tablast)",
+    "  :h / F1 / ?(概要のみ)        このヘルプ",
+    "  :q / :q! / :wq / :x         終了 (設定に未保存の変更があると :q は拒否)",
+    "",
+];
+
+pub struct Shell {
+    pub dir: PathBuf,
+    pub mode: DirMode,
+    pub tabs: Vec<TabId>,
+    pub active: usize,
+    pub mods: App,
+    pub mods_dir: PathBuf,
+    pub mods_missing: bool,
+    pub overview: OverviewTab,
+    pub settings: SettingsTab,
+    pub logs: LogsTab,
+    pub server: ServerInfo,
+    pub should_quit: bool,
+    /// 非 MOD タブ用のヘルプ表示。
+    pub help: bool,
+    pub input: Option<InputState>,
+    pub count: Option<usize>,
+    pub prefix: Option<char>,
+    pub message: Option<ShellMessage>,
+    pub tick: u64,
+}
+
+impl Shell {
+    pub fn new(
+        dir: PathBuf,
+        mode: DirMode,
+        cli_mc: Option<String>,
+        cli_loader: Option<Loader>,
+        opts: Options,
+    ) -> Self {
+        let (mods_dir, tabs, server) = match mode {
+            DirMode::Server => (dir.join("mods"), TabId::ALL.to_vec(), detect(&dir)),
+            DirMode::ModsOnly => (dir.clone(), vec![TabId::Mods], ServerInfo::unknown()),
+        };
+        let mut mods = App::new(mods_dir.clone(), cli_mc, cli_loader, opts);
+        if mode == DirMode::Server {
+            mods.hint_mc = server.mc_version.clone();
+            mods.hint_loader = server.kind.loader();
+        }
+        let settings = if mode == DirMode::Server {
+            SettingsTab::load(&dir)
+        } else {
+            SettingsTab::load(&mods_dir)
+        };
+        let mods_missing = mode == DirMode::Server && !mods_dir.is_dir();
+        Self {
+            dir,
+            mode,
+            tabs,
+            active: 0,
+            mods,
+            mods_dir,
+            mods_missing,
+            overview: OverviewTab::new(),
+            settings,
+            logs: LogsTab::new(),
+            server,
+            should_quit: false,
+            help: false,
+            input: None,
+            count: None,
+            prefix: None,
+            message: None,
+            tick: 0,
+        }
+    }
+
+    pub fn multi_tab(&self) -> bool {
+        self.mode == DirMode::Server
+    }
+
+    pub fn active_tab(&self) -> TabId {
+        self.tabs[self.active]
+    }
+
+    pub fn running(&self) -> bool {
+        self.overview.running()
+    }
+
+    fn out(&self) -> Out {
+        Out::new(self.dir.clone(), self.running())
+    }
+
+    /// 起動直後に実行する副作用。
+    pub fn start(&mut self) -> Vec<ShellEffect> {
+        let mut v = Vec::new();
+        if !self.mods_missing {
+            v.push(ShellEffect::Mods(Effect::Reload));
+        }
+        if self.multi_tab() {
+            v.push(ShellEffect::LoadOverview {
+                generation: self.overview.generation,
+                dir: self.dir.clone(),
+            });
+        }
+        v
+    }
+
+    pub fn draw_ctx(&self) -> DrawCtx {
+        DrawCtx {
+            mod_counts: self.mods.counts(),
+            mods_missing: self.mods_missing,
+            mods_loaded: !self.mods.progress.starts_with("読み込み中"),
+        }
+    }
+
+    fn pane_mut(&mut self, id: TabId) -> Option<&mut dyn Pane> {
+        match id {
+            TabId::Overview => Some(&mut self.overview),
+            TabId::Settings => Some(&mut self.settings),
+            TabId::Logs => Some(&mut self.logs),
+            TabId::Mods => None,
+        }
+    }
+
+    pub fn pane_ref(&self, id: TabId) -> Option<&dyn Pane> {
+        match id {
+            TabId::Overview => Some(&self.overview),
+            TabId::Settings => Some(&self.settings),
+            TabId::Logs => Some(&self.logs),
+            TabId::Mods => None,
+        }
+    }
+
+    pub fn set_message(&mut self, text: impl Into<String>, error: bool) {
+        let text = text.into();
+        if self.active_tab() == TabId::Mods {
+            self.mods.set_message(text, error);
+        } else {
+            self.message = Some(ShellMessage { text, error });
+        }
+    }
+
+    fn apply_out(&mut self, out: Out) -> Vec<ShellEffect> {
+        if let Some((t, e)) = out.message {
+            self.set_message(t, e);
+        }
+        out.effects
+    }
+
+    // ---------- タブ切り替え ----------
+
+    pub fn goto_tab(&mut self, idx: usize) -> Vec<ShellEffect> {
+        if !self.multi_tab() {
+            return Vec::new();
+        }
+        let idx = idx.min(self.tabs.len() - 1);
+        self.active = idx;
+        self.count = None;
+        self.prefix = None;
+        self.input = None;
+        self.message = None;
+        let mut out = self.out();
+        let id = self.active_tab();
+        if let Some(p) = self.pane_mut(id) {
+            p.on_activate(&mut out);
+        }
+        self.apply_out(out)
+    }
+
+    /// `gt` / Tab。count があれば絶対位置 (1 始まり)、無ければ次。
+    pub fn tab_next(&mut self, count: Option<usize>) -> Vec<ShellEffect> {
+        let n = self.tabs.len();
+        match count {
+            Some(c) => self.goto_tab(c.saturating_sub(1)),
+            None => self.goto_tab((self.active + 1) % n),
+        }
+    }
+
+    /// `gT` / Shift-Tab。count 個ぶん戻る。
+    pub fn tab_prev(&mut self, count: Option<usize>) -> Vec<ShellEffect> {
+        let n = self.tabs.len();
+        let k = count.unwrap_or(1).max(1) % n;
+        self.goto_tab((self.active + n - k) % n)
+    }
+
+    /// `:tab...` コマンド。扱ったら Some。
+    fn tab_command(&mut self, cmd: &str) -> Option<Vec<ShellEffect>> {
+        if !cmd.starts_with("tab") || !self.multi_tab() {
+            return None;
+        }
+        let (name, arg) = match cmd.split_once(char::is_whitespace) {
+            Some((n, a)) => (n, a.trim()),
+            None => (cmd, ""),
+        };
+        let num = |a: &str| a.parse::<usize>().ok().filter(|n| *n >= 1);
+        let bad = |s: &mut Self| {
+            s.set_message("E474: 引数が不正です (タブ番号は 1 以上)", true);
+            Vec::new()
+        };
+        Some(match name {
+            "tab" => match num(arg) {
+                Some(n) => self.goto_tab(n - 1),
+                None if arg.is_empty() => {
+                    self.set_message("E471: 引数が必要です (:tab N)", true);
+                    Vec::new()
+                }
+                None => bad(self),
+            },
+            "tabn" | "tabnext" => {
+                if arg.is_empty() {
+                    self.tab_next(None)
+                } else {
+                    match num(arg) {
+                        Some(n) => self.tab_next(Some(n)),
+                        None => bad(self),
+                    }
+                }
+            }
+            "tabp" | "tabprevious" | "tabN" | "tabNext" => {
+                if arg.is_empty() {
+                    self.tab_prev(None)
+                } else {
+                    match num(arg) {
+                        Some(n) => self.tab_prev(Some(n)),
+                        None => bad(self),
+                    }
+                }
+            }
+            "tabfirst" | "tabfir" | "tabr" | "tabrewind" => self.goto_tab(0),
+            "tabl" | "tablast" => self.goto_tab(self.tabs.len() - 1),
+            _ => return None,
+        })
+    }
+
+    // ---------- 終了 ----------
+
+    /// 未保存の設定があるか。
+    pub fn settings_dirty(&self) -> bool {
+        self.multi_tab() && self.settings.is_dirty()
+    }
+
+    fn try_quit(&mut self) {
+        if self.settings_dirty() {
+            self.set_message(E37, true);
+        } else {
+            self.should_quit = true;
+        }
+    }
+
+    /// 終了系・タブ系のコマンド。扱ったら Some。
+    fn global_command(&mut self, cmd: &str) -> Option<Vec<ShellEffect>> {
+        if let Some(v) = self.tab_command(cmd) {
+            return Some(v);
+        }
+        if !self.multi_tab() {
+            return None;
+        }
+        match cmd {
+            "q" | "quit" | "qa" | "qall" => {
+                self.try_quit();
+                Some(Vec::new())
+            }
+            "q!" | "qa!" | "quit!" => {
+                self.should_quit = true;
+                Some(Vec::new())
+            }
+            "wq" | "x" | "xa" | "wqa" | "xit" | "exit" => {
+                let mut out = self.out();
+                let ok = !self.settings.is_dirty() || self.settings.save(&mut out);
+                if ok {
+                    self.should_quit = true;
+                }
+                Some(self.apply_out(out))
+            }
+            "w" | "write" if self.active_tab() == TabId::Settings => {
+                let mut out = self.out();
+                self.settings.save(&mut out);
+                Some(self.apply_out(out))
+            }
+            _ => None,
+        }
+    }
+
+    // ---------- イベント ----------
+
+    pub fn handle_event(&mut self, ev: AppEvent) -> Vec<ShellEffect> {
+        match ev {
+            AppEvent::Key(k) => self.handle_key(k),
+            AppEvent::Resize => Vec::new(),
+            AppEvent::Tick => self.on_tick(),
+            AppEvent::Overview { generation, msg } => {
+                let is_quick = matches!(msg, crate::tabs::overview::OverviewMsg::Quick(_));
+                self.overview.apply(generation, msg);
+                let mut out = self.out();
+                if is_quick {
+                    self.overview.probe(&mut out);
+                }
+                self.apply_out(out)
+            }
+            AppEvent::Log { generation, msg } => {
+                let mut out = self.out();
+                self.logs.apply(generation, msg, &mut out);
+                self.apply_out(out)
+            }
+            other => self
+                .mods
+                .handle_event(other)
+                .map(ShellEffect::Mods)
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    fn on_tick(&mut self) -> Vec<ShellEffect> {
+        self.tick += 1;
+        if !self.multi_tab() {
+            return Vec::new();
+        }
+        let mut out = self.out();
+        if self.active_tab() == TabId::Logs {
+            self.logs.tick(&mut out);
+        }
+        // 約 3 秒ごとに起動状態を確認する (tick は 500ms 想定)
+        if self.tick.is_multiple_of(6) {
+            self.overview.probe(&mut out);
+        }
+        self.apply_out(out)
+    }
+
+    /// 1 回のイベント処理のあとに呼ぶ (アイコンの要求など)。
+    pub fn after_batch(&mut self) -> Vec<ShellEffect> {
+        if self.active_tab() == TabId::Mods {
+            self.mods
+                .icon_request()
+                .map(ShellEffect::Mods)
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    // ---------- キー ----------
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        if self.active_tab() == TabId::Mods {
+            self.mods_key(key)
+        } else {
+            self.pane_key(key)
+        }
+    }
+
+    fn mods_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        if self.multi_tab() {
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            let m = &mut self.mods;
+            let idle = m.confirm.is_none() && !m.show_help;
+            if idle && m.mode == Mode::Normal {
+                match key.code {
+                    KeyCode::Tab if !ctrl => {
+                        m.count = None;
+                        m.prefix = None;
+                        return self.tab_next(None);
+                    }
+                    KeyCode::BackTab => {
+                        m.count = None;
+                        m.prefix = None;
+                        return self.tab_prev(None);
+                    }
+                    KeyCode::Char(c @ ('t' | 'T')) if !ctrl && m.prefix == Some('g') => {
+                        let count = m.count.take();
+                        m.prefix = None;
+                        return if c == 't' {
+                            self.tab_next(count)
+                        } else {
+                            self.tab_prev(count)
+                        };
+                    }
+                    KeyCode::F(1) => {
+                        m.show_help = true;
+                        return Vec::new();
+                    }
+                    _ => {}
+                }
+            }
+            if idle && m.mode == Mode::Command && key.code == KeyCode::Enter {
+                let cmd = m.input.trim().to_string();
+                if let Some(v) = self.global_command(&cmd) {
+                    self.mods.input.clear();
+                    self.mods.mode = Mode::Normal;
+                    return v;
+                }
+            }
+        }
+        let mut effects = Vec::new();
+        if let Some(e) = self.mods.handle_key(key) {
+            if matches!(e, Effect::Reload) && self.mods_missing {
+                if self.mods_dir.is_dir() {
+                    self.mods_missing = false;
+                    effects.push(ShellEffect::Mods(e));
+                } else {
+                    self.mods.set_message("mods フォルダがありません", true);
+                }
+            } else {
+                effects.push(ShellEffect::Mods(e));
+            }
+        }
+        if self.multi_tab() && self.mods.should_quit && self.settings.is_dirty() {
+            self.mods.should_quit = false;
+            self.mods.set_message(E37, true);
+        }
+        if self.mods.should_quit {
+            self.should_quit = true;
+        }
+        effects
+    }
+
+    fn pane_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.help {
+            self.help = false;
+            return Vec::new();
+        }
+        let id = self.active_tab();
+        let mut out = self.out();
+
+        // 値の編集・ピッカーなどがキーを奪っている間
+        if self.pane_mut(id).is_some_and(|p| p.captures_input()) {
+            let k = if ctrl && key.code == KeyCode::Char('c') {
+                KeyEvent::from(KeyCode::Esc)
+            } else {
+                key
+            };
+            if let Some(p) = self.pane_mut(id) {
+                p.on_key(k, None, &mut out);
+            }
+            return self.apply_out(out);
+        }
+
+        if self.input.is_some() {
+            return self.input_key(key, out);
+        }
+
+        if ctrl && key.code == KeyCode::Char('c') {
+            self.try_quit();
+            return Vec::new();
+        }
+        self.message = None;
+
+        // プレフィックスの 2 文字目
+        if let Some(p) = self.prefix.take() {
+            let count = self.count.take();
+            let effects = match (p, key.code) {
+                ('g', KeyCode::Char('t')) => return self.tab_next(count),
+                ('g', KeyCode::Char('T')) => return self.tab_prev(count),
+                ('g', KeyCode::Char('g')) => {
+                    if let Some(pn) = self.pane_mut(id) {
+                        pn.goto_line(count.unwrap_or(1));
+                    }
+                    Vec::new()
+                }
+                ('Z', KeyCode::Char('Z' | 'Q')) => {
+                    self.try_quit();
+                    Vec::new()
+                }
+                ('z' | 'g', _) => {
+                    if let Some(pn) = self.pane_mut(id) {
+                        pn.on_prefixed(p, key, count);
+                    }
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
+            return effects;
+        }
+
+        // カウント
+        if let KeyCode::Char(c @ '0'..='9') = key.code
+            && !ctrl
+            && (c != '0' || self.count.is_some())
+        {
+            let d = c.to_digit(10).unwrap_or(0) as usize;
+            self.count = Some(
+                self.count
+                    .unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add(d)
+                    .min(99_999_999),
+            );
+            return Vec::new();
+        }
+
+        let searchable = self.pane_ref(id).is_some_and(|p| p.searchable());
+        match key.code {
+            KeyCode::Tab if !ctrl => return self.tab_next(None),
+            KeyCode::BackTab => return self.tab_prev(None),
+            KeyCode::Esc => {
+                self.count = None;
+            }
+            KeyCode::F(1) => self.help = true,
+            KeyCode::Char('?') if !searchable && !ctrl => self.help = true,
+            KeyCode::Char(c @ ('g' | 'z' | 'Z')) if !ctrl => {
+                // z は横スクロールを持つタブだけ (他は 'z' を無視)
+                self.prefix = Some(c);
+            }
+            KeyCode::Char(':') if !ctrl => {
+                self.input = Some(InputState {
+                    kind: InputKind::Command,
+                    text: String::new(),
+                });
+                self.count = None;
+            }
+            KeyCode::Char(c @ ('/' | '?')) if !ctrl && searchable => {
+                self.input = Some(InputState {
+                    kind: InputKind::Search { forward: c == '/' },
+                    text: String::new(),
+                });
+                self.count = None;
+            }
+            KeyCode::Char(c @ ('n' | 'N')) if !ctrl && searchable => {
+                let count = self.count.take().unwrap_or(1);
+                if let Some(p) = self.pane_mut(id) {
+                    p.search_next(c == 'N', count, &mut out);
+                }
+            }
+            KeyCode::Char('q') if !ctrl => {
+                self.try_quit();
+            }
+            _ => {
+                let count = self.count.take();
+                if let Some(p) = self.pane_mut(id) {
+                    p.on_key(key, count, &mut out);
+                }
+            }
+        }
+        self.apply_out(out)
+    }
+
+    fn input_key(&mut self, key: KeyEvent, mut out: Out) -> Vec<ShellEffect> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(inp) = self.input.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => self.input = None,
+            KeyCode::Char('c') if ctrl => self.input = None,
+            KeyCode::Backspace => {
+                if inp.text.pop().is_none() {
+                    self.input = None;
+                }
+            }
+            KeyCode::Char(c) if !ctrl => inp.text.push(c),
+            KeyCode::Enter => {
+                let inp = self.input.take().expect("checked above");
+                return self.run_input(inp, out);
+            }
+            _ => {}
+        }
+        let _ = &mut out;
+        Vec::new()
+    }
+
+    fn run_input(&mut self, inp: InputState, mut out: Out) -> Vec<ShellEffect> {
+        let id = self.active_tab();
+        match inp.kind {
+            InputKind::Search { forward } => {
+                if !inp.text.is_empty()
+                    && let Some(p) = self.pane_mut(id)
+                {
+                    p.search(&inp.text, forward, &mut out);
+                }
+                self.apply_out(out)
+            }
+            InputKind::Command => {
+                let cmd = inp.text.trim().to_string();
+                if cmd.is_empty() {
+                    return Vec::new();
+                }
+                if let Some(v) = self.global_command(&cmd) {
+                    return v;
+                }
+                match cmd.as_str() {
+                    "h" | "help" => {
+                        self.help = true;
+                        return Vec::new();
+                    }
+                    _ => {}
+                }
+                if let Ok(n) = cmd.parse::<usize>() {
+                    if let Some(p) = self.pane_mut(id) {
+                        p.goto_line(n);
+                    }
+                    return Vec::new();
+                }
+                let handled = self.pane_mut(id).is_some_and(|p| p.command(&cmd, &mut out));
+                if !handled {
+                    out.error(format!("E492: 不明なコマンド: {cmd}"));
+                }
+                self.apply_out(out)
+            }
+        }
+    }
+}

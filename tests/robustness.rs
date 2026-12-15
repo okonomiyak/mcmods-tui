@@ -1,17 +1,17 @@
 mod common;
 use common::*;
-use mcmods_tui::api::{CheckMsg, Source, UpdateStatus};
-use mcmods_tui::app::Mode;
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::mods::scan_dir;
+use mcsrv_tui::api::{CheckMsg, Source, UpdateStatus};
+use mcsrv_tui::app::Mode;
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::mods::scan_dir;
 
-fn online_app(n: usize) -> (tempfile::TempDir, mcmods_tui::app::App) {
+fn online_app(n: usize) -> (tempfile::TempDir, mcsrv_tui::app::App) {
     let d = numbered_dir(n);
-    let mut app = mcmods_tui::app::App::new(
+    let mut app = mcsrv_tui::app::App::new(
         d.path().to_path_buf(),
         None,
         None,
-        mcmods_tui::app::Options { offline: false },
+        mcsrv_tui::app::Options { offline: false },
     );
     app.set_entries(scan_dir(d.path()).unwrap());
     app.view_rows = 10;
@@ -337,7 +337,7 @@ fn fuzz_random_keys_keep_invariants() {
 #[test]
 fn ruler_on_empty_list() {
     let d = tempfile::tempdir().unwrap();
-    let mut app = mcmods_tui::app::App::new(d.path().to_path_buf(), None, None, Default::default());
+    let mut app = mcsrv_tui::app::App::new(d.path().to_path_buf(), None, None, Default::default());
     app.set_entries(vec![]);
     assert!(app.ruler().contains("0/0"), "{:?}", app.ruler());
 }

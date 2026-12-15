@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use mcmods_tui::app::{App, Effect, Options};
-use mcmods_tui::mods::{Loader, scan_dir, testutil};
+use mcsrv_tui::app::{App, Effect, Options};
+use mcsrv_tui::mods::{Loader, scan_dir, testutil};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;

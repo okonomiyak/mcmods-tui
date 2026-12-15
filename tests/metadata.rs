@@ -1,11 +1,11 @@
 mod common;
 use common::*;
-use mcmods_tui::api::UpdateStatus;
-use mcmods_tui::mods::hash::{curseforge_fingerprint, murmur2, sha1_hex};
-use mcmods_tui::mods::metadata::parse_jar;
-use mcmods_tui::mods::{Loader, classify, file_stem_of, load_entry, scan_dir};
+use mcsrv_tui::api::UpdateStatus;
+use mcsrv_tui::mods::hash::{curseforge_fingerprint, murmur2, sha1_hex};
+use mcsrv_tui::mods::metadata::parse_jar;
+use mcsrv_tui::mods::{Loader, classify, file_stem_of, load_entry, scan_dir};
 
-fn meta(files: &[(&str, &str)]) -> mcmods_tui::mods::metadata::JarMeta {
+fn meta(files: &[(&str, &str)]) -> mcsrv_tui::mods::metadata::JarMeta {
     parse_jar(&jar_with(files)).unwrap()
 }
 
@@ -182,7 +182,7 @@ fn bom_fabric_json_still_parsed() {
     assert_eq!(m.name.as_deref(), Some("Bom"));
 }
 
-fn entry_for(files: &[(&str, &str)]) -> mcmods_tui::mods::ModEntry {
+fn entry_for(files: &[(&str, &str)]) -> mcsrv_tui::mods::ModEntry {
     let d = tempfile::tempdir().unwrap();
     write_jar(d.path(), "thing.jar", &jar_with(files));
     scan_dir(d.path()).unwrap().remove(0)

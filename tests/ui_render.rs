@@ -1,9 +1,9 @@
 mod common;
 use common::*;
-use mcmods_tui::api::{Source, UpdateStatus};
-use mcmods_tui::app::{App, Options};
-use mcmods_tui::mods::Loader;
-use mcmods_tui::ui::draw;
+use mcsrv_tui::api::{Source, UpdateStatus};
+use mcsrv_tui::app::{App, Options};
+use mcsrv_tui::mods::Loader;
+use mcsrv_tui::ui::draw;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 

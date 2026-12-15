@@ -1,8 +1,8 @@
 mod common;
 use common::*;
-use mcmods_tui::api::{Source, UpdateStatus};
-use mcmods_tui::mods::toggle::{toggle_entry, toggled_name};
-use mcmods_tui::mods::{scan_dir, sort_entries};
+use mcsrv_tui::api::{Source, UpdateStatus};
+use mcsrv_tui::mods::toggle::{toggle_entry, toggled_name};
+use mcsrv_tui::mods::{scan_dir, sort_entries};
 
 #[test]
 fn toggled_name_roundtrip() {

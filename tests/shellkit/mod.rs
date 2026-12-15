@@ -1,0 +1,214 @@
+#![allow(dead_code)]
+
+//! Test helpers: drive a `Shell` with vim-style key strings and run its effects
+//! synchronously (what main.rs does with background tasks).
+
+use std::path::Path;
+
+use mcsrv_tui::app::{Effect, Options};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::mods::scan_dir;
+use mcsrv_tui::server::logs::{list_sources, load, poll};
+use mcsrv_tui::server::overview::{compute_sizes, gather_quick, probe_status};
+use mcsrv_tui::server::{DirMode, classify};
+use mcsrv_tui::shell::Shell;
+use mcsrv_tui::tabs::logview::LogMsg;
+use mcsrv_tui::tabs::overview::OverviewMsg;
+use mcsrv_tui::tabs::{ShellEffect, TabId};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+pub fn server_shell(dir: &Path) -> Shell {
+    let mut sh = Shell::new(
+        dir.to_path_buf(),
+        classify(dir),
+        None,
+        None,
+        Options { offline: true },
+    );
+    let eff = sh.start();
+    run_effects(&mut sh, eff);
+    sh
+}
+
+pub fn shell_with_mode(dir: &Path, mode: DirMode) -> Shell {
+    let mut sh = Shell::new(
+        dir.to_path_buf(),
+        mode,
+        None,
+        None,
+        Options { offline: true },
+    );
+    let eff = sh.start();
+    run_effects(&mut sh, eff);
+    sh
+}
+
+/// Executes effects like main.rs would, feeding the results back until quiet.
+pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
+    let mut queue: Vec<ShellEffect> = effects;
+    let mut guard = 0;
+    while let Some(e) = queue.pop() {
+        guard += 1;
+        assert!(guard < 1000, "effect loop");
+        let ev = match e {
+            ShellEffect::Mods(Effect::Reload) => {
+                let result = scan_dir(&sh.mods.dir).map_err(|e| format!("{e:#}"));
+                Some(AppEvent::Scanned {
+                    generation: sh.mods.generation,
+                    result,
+                })
+            }
+            ShellEffect::Mods(_) => None,
+            ShellEffect::LoadOverview { generation, dir } => {
+                let quick = gather_quick(&dir);
+                let level = quick.level_name.clone();
+                let sizes = compute_sizes(&dir, &level);
+                queue.extend(sh.handle_event(AppEvent::Overview {
+                    generation,
+                    msg: OverviewMsg::Quick(Box::new(quick)),
+                }));
+                Some(AppEvent::Overview {
+                    generation,
+                    msg: OverviewMsg::Sizes(sizes),
+                })
+            }
+            ShellEffect::ProbeStatus {
+                generation,
+                dir,
+                level,
+                port,
+            } => Some(AppEvent::Overview {
+                generation,
+                msg: OverviewMsg::Status(probe_status(&dir, &level, port)),
+            }),
+            ShellEffect::ListLogs { generation, dir } => Some(AppEvent::Log {
+                generation,
+                msg: LogMsg::Sources(list_sources(&dir)),
+            }),
+            ShellEffect::LoadLog { generation, source } => Some(AppEvent::Log {
+                generation,
+                msg: LogMsg::Loaded(load(&source.path).map_err(|e| e.to_string())),
+            }),
+            ShellEffect::PollLog { generation, state } => Some(AppEvent::Log {
+                generation,
+                msg: LogMsg::Polled(poll(&state)),
+            }),
+        };
+        if let Some(ev) = ev {
+            queue.extend(sh.handle_event(ev));
+        }
+    }
+}
+
+fn k(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn tag_event(tag: &str) -> KeyEvent {
+    match tag {
+        "Esc" => k(KeyCode::Esc),
+        "CR" => k(KeyCode::Enter),
+        "BS" => k(KeyCode::Backspace),
+        "Space" => k(KeyCode::Char(' ')),
+        "Tab" => k(KeyCode::Tab),
+        "S-Tab" => k(KeyCode::BackTab),
+        "F1" => k(KeyCode::F(1)),
+        "Up" => k(KeyCode::Up),
+        "Down" => k(KeyCode::Down),
+        "Left" => k(KeyCode::Left),
+        "Right" => k(KeyCode::Right),
+        t if t.starts_with("C-") => KeyEvent::new(
+            KeyCode::Char(t.chars().nth(2).unwrap()),
+            KeyModifiers::CONTROL,
+        ),
+        other => panic!("unknown key tag {other}"),
+    }
+}
+
+/// Sends keys in vim notation (`<CR>`, `<Esc>`, `<C-r>`, `<Tab>`, ...). Effects are run.
+pub fn sk(sh: &mut Shell, s: &str) {
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ev = if chars[i] == '<'
+            && let Some(p) = chars[i..].iter().position(|&c| c == '>')
+        {
+            let tag: String = chars[i + 1..i + p].iter().collect();
+            i += p + 1;
+            tag_event(&tag)
+        } else {
+            let c = chars[i];
+            i += 1;
+            if c.is_ascii_uppercase() {
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT)
+            } else {
+                k(KeyCode::Char(c))
+            }
+        };
+        let eff = sh.handle_key(ev);
+        run_effects(sh, eff);
+    }
+}
+
+/// Runs a tick (like the 500 ms timer) and its effects.
+pub fn tick(sh: &mut Shell) {
+    let eff = sh.handle_event(AppEvent::Tick);
+    run_effects(sh, eff);
+}
+
+pub fn msg(sh: &Shell) -> String {
+    if sh.active_tab() == TabId::Mods {
+        sh.mods
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default()
+    } else {
+        sh.message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default()
+    }
+}
+
+pub fn render(sh: &mut Shell, w: u16, h: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| mcsrv_tui::ui::draw_shell(f, sh)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let mut s = String::new();
+    for y in 0..buf.area.height {
+        let mut x = 0;
+        while x < buf.area.width {
+            let sym = buf[(x, y)].symbol();
+            s.push_str(sym);
+            x += ratatui::text::Span::raw(sym.to_string()).width().max(1) as u16;
+        }
+        s.push('\n');
+    }
+    s
+}
+
+pub fn write(dir: &Path, rel: &str, content: &str) {
+    let p = dir.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, content).unwrap();
+}
+
+pub fn mkdir(dir: &Path, rel: &str) {
+    std::fs::create_dir_all(dir.join(rel)).unwrap();
+}
+
+/// A minimal server dir: server.properties + eula + mods/.
+pub fn fake_server() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        "server.properties",
+        "#Minecraft server properties\nmotd=Hello\nserver-port=25565\ndifficulty=easy\n",
+    );
+    write(d.path(), "eula.txt", "#EULA\neula=false\n");
+    mkdir(d.path(), "mods");
+    d
+}

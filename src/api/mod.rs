@@ -172,7 +172,7 @@ pub enum CheckMsg {
 /// User-Agent (Modrinth は説明的な UA を要求する)。
 pub fn user_agent() -> String {
     format!(
-        "okonomiyak/mcmods-tui/{} (github.com/okonomiyak/mcmods-tui)",
+        "okonomiyak/mcsrv-tui/{} (github.com/okonomiyak/mcsrv-tui)",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -719,8 +719,8 @@ mod pipeline_tests {
         assert_eq!(body["hashes"], json!(["aaa", "bbb"]));
         let ident: Value = serde_json::from_str(&mr.find("/v2/version_files")[0].body).unwrap();
         assert_eq!(ident["hashes"].as_array().unwrap().len(), 4);
-        assert!(upd.headers["user-agent"].starts_with("okonomiyak/mcmods-tui/"));
-        assert!(upd.headers["user-agent"].contains("github.com/okonomiyak/mcmods-tui"));
+        assert!(upd.headers["user-agent"].starts_with("okonomiyak/mcsrv-tui/"));
+        assert!(upd.headers["user-agent"].contains("github.com/okonomiyak/mcsrv-tui"));
     }
 
     #[tokio::test]
