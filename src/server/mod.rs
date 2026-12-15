@@ -2,6 +2,7 @@
 
 pub mod logs;
 pub mod overview;
+pub mod players;
 pub mod props;
 pub mod worlds;
 

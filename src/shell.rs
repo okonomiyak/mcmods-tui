@@ -12,6 +12,7 @@ use crate::mods::Loader;
 use crate::server::{DirMode, ServerInfo, detect};
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
+use crate::tabs::players::PlayersTab;
 use crate::tabs::settings::{E37, SettingsTab};
 use crate::tabs::worlds::WorldsTab;
 use crate::tabs::{DrawCtx, Out, Pane, ShellEffect, TabId};
@@ -49,6 +50,7 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     v.push(TabId::Settings);
     v.push(TabId::Logs);
     v.push(TabId::Worlds);
+    v.push(TabId::Players);
     v
 }
 
@@ -78,6 +80,7 @@ pub struct Shell {
     pub settings: SettingsTab,
     pub logs: LogsTab,
     pub worlds: WorldsTab,
+    pub players: PlayersTab,
     pub server: ServerInfo,
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
@@ -136,6 +139,7 @@ impl Shell {
             settings,
             logs: LogsTab::new(),
             worlds: WorldsTab::new(),
+            players: PlayersTab::new(),
             server,
             should_quit: false,
             help: false,
@@ -202,6 +206,7 @@ impl Shell {
             TabId::Settings => Some(&mut self.settings),
             TabId::Logs => Some(&mut self.logs),
             TabId::Worlds => Some(&mut self.worlds),
+            TabId::Players => Some(&mut self.players),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -212,6 +217,7 @@ impl Shell {
             TabId::Settings => Some(&self.settings),
             TabId::Logs => Some(&self.logs),
             TabId::Worlds => Some(&self.worlds),
+            TabId::Players => Some(&self.players),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -402,6 +408,11 @@ impl Shell {
                 if is_quick {
                     self.overview.probe(&mut out);
                 }
+                self.apply_out(out)
+            }
+            AppEvent::Players { generation, msg } => {
+                let mut out = self.out();
+                self.players.apply(generation, msg, &mut out);
                 self.apply_out(out)
             }
             AppEvent::Worlds { generation, msg } => {

@@ -141,6 +141,22 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                     ),
                 ),
             }),
+            ShellEffect::LookupPlayer { op, name, base } => {
+                // run on its own thread/runtime so a mock server on the test runtime keeps serving
+                let res = std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(mcsrv_tui::server::players::mojang_lookup(&base, &name))
+                })
+                .join()
+                .unwrap();
+                Some(AppEvent::Players {
+                    generation: op,
+                    msg: mcsrv_tui::tabs::players::PlayersMsg::Lookup(res),
+                })
+            }
             ShellEffect::ListLogs { generation, dir } => Some(AppEvent::Log {
                 generation,
                 msg: LogMsg::Sources(list_sources(&dir)),

@@ -10,12 +10,14 @@ use mcsrv_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
 use mcsrv_tui::mods::{Loader, scan_dir};
 use mcsrv_tui::server::logs::{list_sources, load, poll};
 use mcsrv_tui::server::overview::{compute_sizes, gather_quick, probe_status};
+use mcsrv_tui::server::players::mojang_lookup;
 use mcsrv_tui::server::worlds::{create_backup, restore_backup};
 use mcsrv_tui::server::{DirMode, classify, detect};
 use mcsrv_tui::shell::Shell;
 use mcsrv_tui::tabs::ShellEffect;
 use mcsrv_tui::tabs::logview::LogMsg;
 use mcsrv_tui::tabs::overview::OverviewMsg;
+use mcsrv_tui::tabs::players::PlayersMsg;
 use mcsrv_tui::tabs::worlds::{WorldsMsg, load_quick, load_sizes};
 use mcsrv_tui::ui;
 use mcsrv_tui::update::{UpdateMsg, run_updates};
@@ -363,6 +365,16 @@ impl Tasks {
                     let _ = tx.send(AppEvent::Worlds {
                         generation: op,
                         msg: WorldsMsg::RestoreDone(res),
+                    });
+                });
+            }
+            ShellEffect::LookupPlayer { op, name, base } => {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let res = mojang_lookup(&base, &name).await;
+                    let _ = tx.send(AppEvent::Players {
+                        generation: op,
+                        msg: PlayersMsg::Lookup(res),
                     });
                 });
             }

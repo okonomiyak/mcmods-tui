@@ -1548,6 +1548,7 @@ dependencies = [
  "hex",
  "image",
  "libc",
+ "md-5",
  "ratatui",
  "ratatui-image",
  "reqwest",
@@ -1559,6 +1560,16 @@ dependencies = [
  "toml",
  "yaml-rust2",
  "zip",
+]
+
+[[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -2654,6 +2665,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

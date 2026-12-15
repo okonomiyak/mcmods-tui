@@ -2,6 +2,7 @@
 
 pub mod logview;
 pub mod overview;
+pub mod players;
 pub mod settings;
 pub mod worlds;
 
@@ -22,6 +23,7 @@ pub enum TabId {
     Settings,
     Logs,
     Worlds,
+    Players,
 }
 
 impl TabId {
@@ -33,6 +35,7 @@ impl TabId {
             TabId::Settings => "設定",
             TabId::Logs => "ログ",
             TabId::Worlds => "ワールド",
+            TabId::Players => "プレイヤー",
         }
     }
 }
@@ -74,6 +77,8 @@ pub enum ShellEffect {
         stamp: String,
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
+    /// Mojang API でプレイヤー名から UUID を引く。
+    LookupPlayer { op: u64, name: String, base: String },
     /// ログの読み込み。
     LoadLog { generation: u64, source: LogSource },
     /// ログの追記確認。

@@ -44,6 +44,11 @@ pub enum AppEvent {
         generation: u64,
         msg: crate::tabs::worlds::WorldsMsg,
     },
+    /// プレイヤータブの Mojang API の結果 (世代 = 問い合わせの番号)。
+    Players {
+        generation: u64,
+        msg: crate::tabs::players::PlayersMsg,
+    },
     /// ログタブのデータ (世代番号付き)。
     Log {
         generation: u64,

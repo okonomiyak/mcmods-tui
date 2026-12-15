@@ -30,12 +30,16 @@ fn server_mode_has_the_tabs_in_order() {
             TabId::Mods,
             TabId::Settings,
             TabId::Logs,
-            TabId::Worlds
+            TabId::Worlds,
+            TabId::Players
         ]
     );
     assert_eq!(sh.active_tab(), TabId::Overview);
     let labels: Vec<_> = sh.tabs.iter().map(|t| t.label()).collect();
-    assert_eq!(labels, ["概要", "MOD", "設定", "ログ", "ワールド"]);
+    assert_eq!(
+        labels,
+        ["概要", "MOD", "設定", "ログ", "ワールド", "プレイヤー"]
+    );
 }
 
 #[test]
@@ -58,11 +62,12 @@ fn gt_and_gt_capital_cycle() {
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
+    sk(&mut sh, "gt");
     assert_eq!(sh.active_tab(), TabId::Overview, "wraps around");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Worlds, "wraps backwards");
+    assert_eq!(sh.active_tab(), TabId::Players, "wraps backwards");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Logs);
+    assert_eq!(sh.active_tab(), TabId::Worlds);
 }
 
 #[test]
@@ -77,10 +82,10 @@ fn count_gt_goes_to_absolute_tab() {
     sk(&mut sh, "9gt");
     assert_eq!(
         sh.active_tab(),
-        TabId::Worlds,
+        TabId::Players,
         "out of range clamps to last"
     );
-    sk(&mut sh, "3gT");
+    sk(&mut sh, "4gT");
     assert_eq!(sh.active_tab(), TabId::Mods, "count backwards");
 }
 
@@ -107,7 +112,7 @@ fn tab_and_shift_tab() {
     sk(&mut sh, "<S-Tab>");
     assert_eq!(sh.active_tab(), TabId::Mods);
     sk(&mut sh, "<S-Tab><S-Tab>");
-    assert_eq!(sh.active_tab(), TabId::Worlds);
+    assert_eq!(sh.active_tab(), TabId::Players);
 }
 
 #[test]
@@ -124,7 +129,7 @@ fn tab_commands() {
     sk(&mut sh, ":tab 1<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tablast<CR>");
-    assert_eq!(sh.active_tab(), TabId::Worlds);
+    assert_eq!(sh.active_tab(), TabId::Players);
     sk(&mut sh, ":tabfirst<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tab 0<CR>");
@@ -290,7 +295,7 @@ fn every_tab_renders_at_every_small_size_without_panicking() {
         (3, 100),
         (120, 2),
     ];
-    for tab in 1..=5 {
+    for tab in 1..=6 {
         sk(&mut sh, &format!("{tab}gt"));
         for (w, h) in sizes {
             render(&mut sh, w, h);
@@ -340,7 +345,7 @@ fn background_results_for_other_tabs_do_not_disturb_the_active_tab() {
 #[test]
 fn tab_hint_is_always_in_the_footer_and_survives_narrow_widths() {
     let (_d, mut sh) = shell();
-    for tab in 1..=5 {
+    for tab in 1..=6 {
         sk(&mut sh, &format!("{tab}gt"));
         for w in [120u16, 60, 24] {
             let s = render(&mut sh, w, 20);
