@@ -95,6 +95,12 @@ pub struct WorldsTab {
     pub confirm: Option<Confirm>,
     pending_d: bool,
     pub busy: Option<Busy>,
+    /// 起動中のバックアップ: save-off / save-all flush を送り、保存の完了を待っている。
+    waiting: Option<std::time::Instant>,
+    /// `save-off` を送って `save-on` をまだ送っていない。
+    saves_paused: bool,
+    /// 保存の完了を待つ上限。
+    pub save_wait_cap: std::time::Duration,
     rows: usize,
 }
 
@@ -129,6 +135,9 @@ impl WorldsTab {
             confirm: None,
             pending_d: false,
             busy: None,
+            waiting: None,
+            saves_paused: false,
+            save_wait_cap: std::time::Duration::from_secs(15),
             rows: 10,
         }
     }
@@ -209,6 +218,7 @@ impl WorldsTab {
             }
             WorldsMsg::BackupDone(r) => {
                 self.busy = None;
+                self.resume_saves(out);
                 match r {
                     Ok(p) => {
                         let n = p
@@ -263,12 +273,73 @@ impl WorldsTab {
         out.info("バックアップを開始しました (Esc で中止)");
     }
 
+    /// `save-off` を送ったまま (終了時に `save-on` を送る必要があるか)。
+    pub fn saves_paused(&self) -> bool {
+        self.saves_paused
+    }
+
+    /// 自動保存を再開する (バックアップの成功・失敗・中止のどれでも必ず)。
+    fn resume_saves(&mut self, out: &mut Out) {
+        if std::mem::take(&mut self.saves_paused) {
+            out.effects.push(ShellEffect::Send {
+                lines: vec!["save-on".into()],
+            });
+        }
+    }
+
+    /// 起動中でコマンドを送れるとき: 保存を止めて書き出しを待ち、そのあとでバックアップする。
+    fn begin_paused_backup(&mut self, out: &mut Out) {
+        self.waiting = Some(std::time::Instant::now());
+        self.saves_paused = true;
+        out.effects.push(ShellEffect::Send {
+            lines: vec!["save-off".into(), "save-all flush".into()],
+        });
+        out.info("自動保存を一時停止 (save-off) して、保存の完了を待っています… (Esc で中止)");
+    }
+
+    fn begin_backup_after_save(&mut self, note: &str, out: &mut Out) {
+        self.waiting = None;
+        self.start_backup(out);
+        out.info(format!(
+            "{note}バックアップを開始しました (Esc で中止)。完了まで自動保存を一時停止します"
+        ));
+    }
+
+    /// サーバーの出力・RCON の応答 1 行: 保存の完了を待っているときだけ見る。
+    pub fn on_console(&mut self, line: &str, out: &mut Out) {
+        if self.waiting.is_some()
+            && (line.contains("Saved the game") || line.contains("Saved the world"))
+        {
+            self.begin_backup_after_save("", out);
+        }
+    }
+
+    /// コマンドを送れなかった: 保存の完了待ちならバックアップを取りやめ、自動保存を戻す。
+    pub fn on_command_failed(&mut self, out: &mut Out) {
+        if self.waiting.take().is_some() {
+            self.resume_saves(out);
+            out.error("コマンドを送れなかったため、バックアップを中止しました");
+        }
+    }
+
+    /// 定期処理: 保存の完了が確認できなくても、上限で先へ進む。
+    pub fn tick(&mut self, out: &mut Out) {
+        if self
+            .waiting
+            .is_some_and(|t| t.elapsed() >= self.save_wait_cap)
+        {
+            self.begin_backup_after_save("保存の完了を確認できないまま ", out);
+        }
+    }
+
     fn request_backup(&mut self, out: &mut Out) {
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.waiting.is_some() {
             out.error("実行中の処理があります");
             return;
         }
-        if out.running {
+        if out.running && out.sender.available() {
+            self.begin_paused_backup(out);
+        } else if out.running {
             self.confirm = Some(Confirm {
                 prompt: "サーバー起動中です。バックアップが不完全になる可能性があります。続けますか? (y/n)"
                     .into(),
@@ -280,6 +351,11 @@ impl WorldsTab {
     }
 
     fn cancel_op(&mut self, out: &mut Out) {
+        if self.waiting.take().is_some() {
+            self.resume_saves(out);
+            out.info("バックアップを中止しました (自動保存は再開します)");
+            return;
+        }
         match &self.busy {
             Some(b) => {
                 b.cancel.store(true, Ordering::Relaxed);
@@ -409,7 +485,7 @@ impl Pane for WorldsTab {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let was_d = std::mem::take(&mut self.pending_d);
         if key.code == KeyCode::Esc {
-            if self.busy.is_some() {
+            if self.busy.is_some() || self.waiting.is_some() {
                 self.cancel_op(out);
             }
             return;
@@ -490,6 +566,7 @@ impl Pane for WorldsTab {
             "  j / k / gg / G       移動",
             "  b / :backup          ワールドのバックアップを作成 (backups/<level>-<UTC時刻>.zip。session.lock は除く)",
             "  Esc / :backup cancel バックアップ・復元を中止 (作りかけのファイルは削除)",
+            "  起動中でコマンドを送れるとき: save-off → save-all flush → (保存完了を待つ) → バックアップ → 必ず save-on",
             "  R                    (バックアップ欄) 選んだバックアップで復元。起動中 (推定) は拒否",
             "                       現在のワールドは <level>.before-restore-<時刻> へ退避 (削除しません)",
             "  dd                   (バックアップ欄) バックアップを完全に削除 (確認あり)",
@@ -578,6 +655,7 @@ impl Pane for WorldsTab {
 
         // バックアップ
         let title = match &self.busy {
+            _ if self.waiting.is_some() => " 保存の完了を待っています… (Esc で中止) ".to_string(),
             Some(b) => {
                 let p = b.progress;
                 format!(
@@ -591,7 +669,11 @@ impl Pane for WorldsTab {
                     p.total_files,
                     fmt_size(p.bytes),
                     fmt_size(p.total_bytes)
-                )
+                ) + if self.saves_paused {
+                    "[自動保存を一時停止中] "
+                } else {
+                    ""
+                }
             }
             None => " バックアップ (backups/, 時刻は UTC) ".to_string(),
         };

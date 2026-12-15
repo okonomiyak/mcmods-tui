@@ -545,6 +545,25 @@ impl Shell {
     fn server_event(&mut self, msg: ServerMsg) -> Vec<ShellEffect> {
         let exited = matches!(msg, ServerMsg::Exited { run, .. } if run == self.srv.run);
         let mut out = self.out();
+        // 保存の完了待ち (ワールドのバックアップ) へ、出力と RCON の応答を渡す
+        match &msg {
+            ServerMsg::Line { run, text } if *run == self.srv.run => {
+                self.worlds.on_console(text, &mut out);
+            }
+            ServerMsg::Rcon {
+                result: Ok(list), ..
+            } => {
+                for (_, reply) in list {
+                    for l in reply.lines() {
+                        self.worlds.on_console(l, &mut out);
+                    }
+                }
+            }
+            ServerMsg::Rcon { result: Err(_), .. } | ServerMsg::Notice { .. } => {
+                self.worlds.on_command_failed(&mut out);
+            }
+            _ => {}
+        }
         self.srv.apply(msg, &mut out);
         if exited {
             // 自分の子が終わった: 古い起動状態の推定を捨てて確認し直す
@@ -565,6 +584,8 @@ impl Shell {
         let mut out = self.out();
         let active = self.active_tab() == TabId::Server;
         self.srv.tick(&mut out, active);
+        self.worlds.tick(&mut out);
+        self.players.tick(&mut out);
         if self.active_tab() == TabId::Logs {
             self.logs.tick(&mut out);
         }

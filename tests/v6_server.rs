@@ -192,41 +192,6 @@ echo x > crash-reports/crash-2099-01-01_00.00.00-server.txt
 exit 1
 "#;
 
-#[cfg(unix)]
-fn script(dir: &Path, name: &str, body: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join(name);
-    std::fs::write(&p, body).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p.to_string_lossy().into_owned()
-}
-
-/// A server dir whose start_command is the fake script. Returns (server dir, scripts dir).
-#[cfg(unix)]
-fn fake(body: &str, extra: &str) -> (tempfile::TempDir, tempfile::TempDir) {
-    let tools = tempfile::tempdir().unwrap();
-    let s = script(tools.path(), "fake.sh", body);
-    let d = tempfile::tempdir().unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    write(
-        d.path(),
-        "server.properties",
-        &format!("server-port={port}\n"),
-    );
-    write(d.path(), "eula.txt", "eula=true\n");
-    mkdir(d.path(), "mods");
-    write(
-        d.path(),
-        "mcsrv-tui.toml",
-        &format!("start_command = [\"{s}\"]\n{extra}"),
-    );
-    (d, tools)
-}
-
 fn server_tab(d: &Path) -> Shell {
     let mut sh = server_shell(d);
     sk(&mut sh, "8gt");
@@ -240,30 +205,6 @@ fn console_has(sh: &Shell, s: &str) -> bool {
 
 fn alive(sh: &Shell) -> bool {
     sh.srv.ours().is_some()
-}
-
-#[cfg(target_os = "linux")]
-fn gone(pid: u32) -> bool {
-    // a zombie that nobody reaped counts as gone
-    for _ in 0..100 {
-        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Err(_) => return true,
-            Ok(s) if s.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')) => return true,
-            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
-        }
-    }
-    false
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn gone(pid: u32) -> bool {
-    for _ in 0..100 {
-        if !mcsrv_tui::server::proc::pid_exists(pid) {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    false
 }
 
 #[cfg(unix)]

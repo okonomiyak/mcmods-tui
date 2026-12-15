@@ -2,58 +2,13 @@ mod shellkit;
 
 use std::io::Write;
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use mcsrv_tui::server::rcon::{self, RconClient, Secret, encode, read_packet};
+use mcsrv_tui::server::rcon::{self, RconClient, Secret};
 use mcsrv_tui::tabs::server::NO_SENDER;
 use mcsrv_tui::tabs::{Pane, Sender, TabId};
 use shellkit::*;
-
-type Script = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
-
-struct Mock {
-    port: u16,
-    cmds: Arc<Mutex<Vec<String>>>,
-}
-
-/// A mock RCON server: `password` is checked, `script` maps a command to its response packets.
-fn mock(password: &'static str, script: Script) -> Mock {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    let cmds = Arc::new(Mutex::new(Vec::new()));
-    let log = cmds.clone();
-    std::thread::spawn(move || {
-        for s in l.incoming() {
-            let Ok(mut s) = s else { break };
-            let (script, log) = (script.clone(), log.clone());
-            std::thread::spawn(move || {
-                while let Ok(p) = read_packet(&mut s) {
-                    let out = match p.kind {
-                        3 if p.body == password => encode(p.id, 2, ""),
-                        3 => encode(-1, 2, ""),
-                        2 => {
-                            log.lock().unwrap().push(p.body.clone());
-                            script(&p.body)
-                                .iter()
-                                .flat_map(|b| encode(p.id, 0, b))
-                                .collect()
-                        }
-                        k => encode(p.id, 0, &format!("Unknown request {k:x}")),
-                    };
-                    if s.write_all(&out).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
-    Mock { port, cmds }
-}
-
-fn echo() -> Script {
-    Arc::new(|c| vec![format!("ok: {c}")])
-}
 
 fn addr(m: &Mock) -> std::net::SocketAddr {
     std::net::SocketAddr::from(([127, 0, 0, 1], m.port))
@@ -136,26 +91,6 @@ fn secret_never_shows_in_debug_output() {
         lines: vec![],
     };
     assert!(!format!("{e:?}").contains("topsecret"));
-}
-
-/// An "externally running" server: the port answers (a listener we hold) and latest.log exists.
-fn external(rcon_port: Option<u16>) -> (tempfile::TempDir, TcpListener) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let d = tempfile::tempdir().unwrap();
-    let mut props = format!("server-port={}\n", l.local_addr().unwrap().port());
-    if let Some(p) = rcon_port {
-        props.push_str(&format!(
-            "enable-rcon=true\nrcon.port={p}\nrcon.password=pw-secret-123\n"
-        ));
-    }
-    write(d.path(), "server.properties", &props);
-    mkdir(d.path(), "mods");
-    write(
-        d.path(),
-        "logs/latest.log",
-        "[12:00:00] [Server thread/INFO]: Done (3.2s)!\n[12:00:01] [Server thread/WARN]: hello warn\n",
-    );
-    (d, l)
 }
 
 fn console_has(sh: &mcsrv_tui::shell::Shell, s: &str) -> bool {

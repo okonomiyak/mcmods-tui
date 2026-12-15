@@ -194,6 +194,19 @@ async fn run(
         }
     }
     shell.worlds.cancel_running();
+    // バックアップのために自動保存を止めたままなら、必ず戻す
+    if shell.worlds.saves_paused() {
+        if tasks.procs.alive() {
+            let _ = tasks.procs.write(&["save-on".to_string()]);
+        } else if let Some((port, pw)) = mcsrv_tui::server::rcon::settings(&shell.dir) {
+            let _ = mcsrv_tui::server::rcon::run_commands(
+                port,
+                &pw.0,
+                &["save-on".to_string()],
+                std::time::Duration::from_secs(5),
+            );
+        }
+    }
     // このTUIが起動したサーバーが残っていたら、止めてから終わる (孤児プロセスを残さない)
     tasks.procs.shutdown(&mut |left| {
         shell.set_message(
