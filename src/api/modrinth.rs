@@ -32,7 +32,7 @@ pub struct Version {
     pub dependencies: Vec<VersionDependency>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct VersionFile {
     #[serde(default)]
     pub url: String,

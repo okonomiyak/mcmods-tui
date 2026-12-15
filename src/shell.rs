@@ -167,6 +167,7 @@ impl Shell {
         let modrinth = {
             let mut m = ModrinthTab::new();
             m.auto_load = !opts.offline;
+            m.offline = opts.offline;
             m.has_mods = tabs.contains(&TabId::Mods);
             m.has_plugins = tabs.contains(&TabId::Plugins);
             m.set_defaults(server.kind.is_plugin_server());
@@ -325,16 +326,62 @@ impl Shell {
         .map(String::from);
         m.mod_loader = self.mods.loader_display();
         m.plugin_loader = self.plugins.loader_display();
-        let mut installed: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let mut installed: std::collections::HashMap<
+            String,
+            Vec<crate::tabs::modrinth::InstalledRef>,
+        > = Default::default();
         for e in self.mods.entries.iter().chain(self.plugins.entries.iter()) {
             if let Some(p) = &e.project {
-                installed
-                    .entry(p.id.clone())
-                    .or_default()
-                    .push(e.version.clone());
+                installed.entry(p.id.clone()).or_default().push(
+                    crate::tabs::modrinth::InstalledRef {
+                        path: e.path.clone(),
+                        enabled: e.enabled,
+                        version: e.version.clone(),
+                    },
+                );
             }
         }
         m.installed = installed;
+        m.mods_dir = self.mods_dir.clone();
+        m.plugins_dir = self.plugins_dir.clone();
+    }
+
+    /// MOD / プラグインの一覧から、選択中のものの Modrinth ページへ移る。
+    /// 更新確認で識別できていればそのプロジェクトの詳細を、無ければ名前で検索する。
+    pub fn jump_to_modrinth(&mut self) -> Vec<ShellEffect> {
+        let id = self.active_tab();
+        if !self.is_list_tab(id) {
+            return Vec::new();
+        }
+        let plugin = id == TabId::Plugins;
+        let (project_id, name) = match self.list_app(id).current_entry() {
+            Some(e) => (e.project.as_ref().map(|p| p.id.clone()), e.name.clone()),
+            None => {
+                self.set_message(crate::t!("modrinth.no_selection"), true);
+                return Vec::new();
+            }
+        };
+        let Some(idx) = self.tabs.iter().position(|t| *t == TabId::Modrinth) else {
+            self.set_message(crate::t!("modrinth.no_tab"), true);
+            return Vec::new();
+        };
+        if self.modrinth.has_mods && self.modrinth.has_plugins {
+            self.modrinth.plugin = plugin;
+        }
+        self.sync_modrinth();
+        // 開いたときの自動読み込みと二重にならないよう、先に読み込み済みにする
+        self.modrinth.loaded = true;
+        let mut fx = self.goto_tab(idx);
+        let mut out = self.out();
+        match project_id {
+            Some(pid) => self.modrinth.open_project(&pid, plugin, &mut out),
+            None => {
+                self.modrinth.search_for(&name, plugin, &mut out);
+                out.info(crate::t!("modrinth.jump_search", name = name));
+            }
+        }
+        fx.extend(self.apply_out(out));
+        fx
     }
 
     /// `:mr <検索語>`: Modrinth タブへ移って検索する。
@@ -638,7 +685,17 @@ impl Shell {
                 let mut out = self.out();
                 self.sync_modrinth();
                 self.modrinth.apply(generation, msg, &mut out);
-                self.apply_out(out)
+                let mut fx = self.apply_out(out);
+                let (m, p) = self.modrinth.take_refresh();
+                if m && let Some(e) = self.mods.request_reload() {
+                    fx.push(ShellEffect::Mods(e));
+                }
+                if p && !self.plugins_missing
+                    && let Some(e) = self.plugins.request_reload()
+                {
+                    fx.push(ShellEffect::Plugins(e));
+                }
+                fx
             }
             AppEvent::Config(msg) => {
                 let mut out = self.out();

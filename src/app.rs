@@ -825,7 +825,7 @@ impl App {
         }
     }
 
-    fn request_reload(&mut self) -> Option<Effect> {
+    pub fn request_reload(&mut self) -> Option<Effect> {
         self.generation += 1;
         self.progress = crate::t!("app.loading");
         self.detected_mc = None;

@@ -279,6 +279,29 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                     msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Browse(res),
                 })
             }
+            ShellEffect::ModrinthInstall { generation, items } => {
+                let msgs = std::thread::spawn(move || {
+                    let log = std::sync::Mutex::new(Vec::new());
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(mcsrv_tui::update::run_installs(items, &|m| {
+                            log.lock().unwrap().push(m)
+                        }));
+                    log.into_inner().unwrap()
+                })
+                .join()
+                .unwrap();
+                for m in msgs {
+                    let eff = sh.handle_event(AppEvent::Modrinth {
+                        generation,
+                        msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Install(m),
+                    });
+                    queue.extend(eff);
+                }
+                None
+            }
             ShellEffect::ModrinthIcon { .. } => None,
             ShellEffect::Clipboard(t) => {
                 CLIPBOARD.with(|c| c.borrow_mut().push(t));

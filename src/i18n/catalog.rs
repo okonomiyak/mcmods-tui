@@ -1672,8 +1672,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "hint.mods",
-        "{k1:mods.toggle}:切替 {k1:visual.toggle}:範囲 {k1:mods.update}:更新 {k1:mods.filter_cycle}:絞込 {k1:mods.sort_cycle}:並び {k1:mods.preview}:詳細 {k1:search.forward}:検索 {k1:undo}:戻す {k1:mods.reload}:再読込 :h ヘルプ {k1:quit}:終了",
-        "{k1:mods.toggle}:toggle {k1:visual.toggle}:visual {k1:mods.update}:update {k1:mods.filter_cycle}:filter {k1:mods.sort_cycle}:sort {k1:mods.preview}:details {k1:search.forward}:search {k1:undo}:undo {k1:mods.reload}:reload :h help {k1:quit}:quit",
+        "{k1:mods.toggle}:切替 {k1:visual.toggle}:範囲 {k1:mods.update}:更新 {k1:mods.filter_cycle}:絞込 {k1:mods.sort_cycle}:並び {k1:mods.preview}:詳細 {k1:mods.modrinth}:Modrinth {k1:search.forward}:検索 {k1:undo}:戻す {k1:mods.reload}:再読込 :h ヘルプ {k1:quit}:終了",
+        "{k1:mods.toggle}:toggle {k1:visual.toggle}:visual {k1:mods.update}:update {k1:mods.filter_cycle}:filter {k1:mods.sort_cycle}:sort {k1:mods.preview}:details {k1:mods.modrinth}:Modrinth {k1:search.forward}:search {k1:undo}:undo {k1:mods.reload}:reload :h help {k1:quit}:quit",
     ),
     ("help.tabs_title", "タブ (全タブ共通)", "Tabs (all tabs)"),
     (
@@ -2267,18 +2267,18 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "modrinth.hint",
-        "{k1:modrinth.search}:検索 {k1:modrinth.open}:詳細 {k1:modrinth.filter}:対応のみ {k1:modrinth.sort}:並び順 {k1:modrinth.type}:MOD/プラグイン {k1:modrinth.reload}:再読込 {k1:modrinth.browser}:開く {k1:modrinth.copy}:URLコピー :h ヘルプ",
-        "{k1:modrinth.search}:search {k1:modrinth.open}:details {k1:modrinth.filter}:compatible {k1:modrinth.sort}:sort {k1:modrinth.type}:mods/plugins {k1:modrinth.reload}:reload {k1:modrinth.browser}:open {k1:modrinth.copy}:copy URL :h help",
+        "{k1:modrinth.search}:検索 {k1:modrinth.open}:詳細 {k1:modrinth.install}:導入 {k1:modrinth.filter}:対応のみ {k1:modrinth.sort}:並び順 {k1:modrinth.type}:MOD/プラグイン {k1:modrinth.reload}:再読込 {k1:modrinth.browser}:開く {k1:modrinth.copy}:URLコピー :h ヘルプ",
+        "{k1:modrinth.search}:search {k1:modrinth.open}:details {k1:modrinth.install}:install {k1:modrinth.filter}:compatible {k1:modrinth.sort}:sort {k1:modrinth.type}:mods/plugins {k1:modrinth.reload}:reload {k1:modrinth.browser}:open {k1:modrinth.copy}:copy URL :h help",
     ),
     (
         "modrinth.hint_detail",
-        "{k1:cursor.down}/{k1:cursor.up}:スクロール {k1:modrinth.filter}:対応のみ {k1:modrinth.browser}:開く {k1:modrinth.copy}:URLコピー {k1:modrinth.back}:戻る",
-        "{k1:cursor.down}/{k1:cursor.up}:scroll {k1:modrinth.filter}:compatible {k1:modrinth.browser}:open {k1:modrinth.copy}:copy URL {k1:modrinth.back}:back",
+        "{k1:cursor.down}/{k1:cursor.up}:スクロール {k1:modrinth.prev_version}/{k1:modrinth.next_version}:版選択 {k1:modrinth.install}:導入 {k1:modrinth.filter}:対応のみ {k1:modrinth.browser}:開く {k1:modrinth.copy}:URLコピー {k1:modrinth.back}:戻る",
+        "{k1:cursor.down}/{k1:cursor.up}:scroll {k1:modrinth.prev_version}/{k1:modrinth.next_version}:select {k1:modrinth.install}:install {k1:modrinth.filter}:compatible {k1:modrinth.browser}:open {k1:modrinth.copy}:copy URL {k1:modrinth.back}:back",
     ),
     (
         "modrinth.help_title",
-        "Modrinth タブ (閲覧のみ。導入はできません)",
-        "Modrinth tab (browse only; no installing)",
+        "Modrinth タブ (検索・閲覧・導入)",
+        "Modrinth tab (search, browse and install)",
     ),
     (
         "modrinth.help_1",
@@ -2350,4 +2350,104 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "  (no matching versions)",
     ),
     ("modrinth.d.deps", "必須依存 {n}", "{n} required deps"),
+    (
+        "modrinth.jump_search",
+        "Modrinth で識別できていないため、名前「{name}」で検索します",
+        "Not identified on Modrinth; searching for \"{name}\"",
+    ),
+    (
+        "modrinth.install.hint_confirm",
+        "y:導入する  それ以外:やめる",
+        "y:install  any other key:cancel",
+    ),
+    (
+        "modrinth.install.offline",
+        "--offline では導入できません",
+        "Cannot install with --offline",
+    ),
+    (
+        "modrinth.install.busy",
+        "別の導入が進行中です",
+        "Another install is in progress",
+    ),
+    (
+        "modrinth.install.versions_loading",
+        "バージョン一覧を読み込み中です",
+        "The versions are still loading",
+    ),
+    (
+        "modrinth.install.no_version",
+        "導入できるバージョンがありません",
+        "There is no version to install",
+    ),
+    (
+        "modrinth.install.no_compatible",
+        "サーバーに対応するバージョンがありません (詳細で「すべて」にして選んでください)",
+        "No version is compatible with the server (open the details, switch to all, and pick one)",
+    ),
+    (
+        "modrinth.install.no_file",
+        "このバージョンにはファイルがありません",
+        "This version has no file",
+    ),
+    (
+        "modrinth.install.checking_deps",
+        "必須の依存を確認中…",
+        "Checking required dependencies…",
+    ),
+    (
+        "modrinth.install.confirm",
+        "{title} {ver} ({file}) を {dir} に導入します。{extra}よろしいですか? (y/n)",
+        "Install {title} {ver} ({file}) into {dir}. {extra}Continue? (y/n)",
+    ),
+    (
+        "modrinth.install.replace",
+        "導入済みの {old} は置き換えられ、元のファイルは {backup} に退避されます。",
+        "The installed {old} will be replaced; the old file goes to {backup}. ",
+    ),
+    (
+        "modrinth.install.keep_disabled",
+        "(無効のまま置き換えます)",
+        "(it stays disabled) ",
+    ),
+    (
+        "modrinth.install.incompatible",
+        "このバージョンはサーバーと非対応です。",
+        "This version is not compatible with the server. ",
+    ),
+    (
+        "modrinth.install.deps",
+        "必須の依存も導入します: {list}。",
+        "Required dependencies will be installed too: {list}. ",
+    ),
+    (
+        "modrinth.install.deps_missing",
+        "対応する版が見つからない依存: {list}。",
+        "Dependencies with no compatible version: {list}. ",
+    ),
+    (
+        "modrinth.install.started",
+        "導入を始めます ({n}件)…",
+        "Installing ({n})…",
+    ),
+    (
+        "modrinth.install.done",
+        "インストールしました ({n}件。再起動後に反映)",
+        "Installed {n} (takes effect after a restart)",
+    ),
+    (
+        "modrinth.install.done_running",
+        "インストールしました ({n}件)。サーバーが起動中なので、再起動後に反映されます",
+        "Installed {n}. The server is running; restart it to apply",
+    ),
+    (
+        "modrinth.install.partial",
+        "導入: 成功 {ok} / 失敗 {n}: {list}",
+        "Install: {ok} done / {n} failed: {list}",
+    ),
+    (
+        "update.installing",
+        "導入中 ({0}/{1}): {2}",
+        "Installing ({0}/{1}): {2}",
+    ),
 ];

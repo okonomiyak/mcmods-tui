@@ -183,22 +183,53 @@ fn install(
     bytes: &[u8],
     expected_sha1: &str,
 ) -> Result<Installed, String> {
+    let parent = old
+        .parent()
+        .ok_or(crate::t!("update.destination_unknown"))?;
+    place(
+        backup,
+        parent,
+        Some((old, enabled)),
+        filename,
+        bytes,
+        expected_sha1,
+    )
+}
+
+/// `dir` に新しく置く (同名があれば失敗)。`old_path` と `backup_path` は空になる。
+pub fn install_new(
+    dir: &Path,
+    filename: &str,
+    bytes: &[u8],
+    expected_sha1: &str,
+) -> Result<Installed, String> {
+    let mut unused = Backup::new(dir);
+    place(&mut unused, dir, None, filename, bytes, expected_sha1)
+}
+
+/// 検証して置く。`old` があれば先にバックアップへ退避する (失敗したら元に戻す)。
+fn place(
+    backup: &mut Backup,
+    parent: &Path,
+    old: Option<(&Path, bool)>,
+    filename: &str,
+    bytes: &[u8],
+    expected_sha1: &str,
+) -> Result<Installed, String> {
     if !valid_filename(filename) {
         return Err(crate::i18n::tr_args(
             "update.invalid_file_name",
             &[("filename", (filename).to_string())],
         ));
     }
-    let parent = old
-        .parent()
-        .ok_or(crate::t!("update.destination_unknown"))?;
+    let enabled = old.is_none_or(|(_, e)| e);
     let final_name = if enabled {
         filename.to_string()
     } else {
         format!("{filename}.disabled")
     };
     let final_path = parent.join(&final_name);
-    if final_path != old && final_path.symlink_metadata().is_ok() {
+    if Some(final_path.as_path()) != old.map(|(o, _)| o) && final_path.symlink_metadata().is_ok() {
         return Err(crate::i18n::tr_args(
             "update.cannot_update_because_already",
             &[("final_name", (final_name).to_string())],
@@ -231,6 +262,16 @@ fn install(
     }
 
     let result = (|| {
+        let Some((old, _)) = old else {
+            std::fs::rename(&part, &final_path).map_err(|e| {
+                crate::i18n::tr_args("update.cannot_place_the_new", &[("e", (e).to_string())])
+            })?;
+            return Ok(Installed {
+                old_path: PathBuf::new(),
+                new_path: final_path.clone(),
+                backup_path: PathBuf::new(),
+            });
+        };
         let dir = backup.ensure().map_err(|e| {
             crate::i18n::tr_args("app.cannot_create_the_backup", &[("e", (e).to_string())])
         })?;
@@ -259,6 +300,95 @@ fn install(
         let _ = std::fs::remove_file(&part);
     }
     result
+}
+
+/// Modrinth ビューアからの導入 1 件ぶんの指示。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallItem {
+    pub project_id: String,
+    pub title: String,
+    pub version_number: String,
+    pub filename: String,
+    pub url: String,
+    pub sha1: String,
+    /// 置き換える既存のファイル (パス, 有効か)。
+    pub replaces: Option<(PathBuf, bool)>,
+    /// 新規に置くフォルダ (`replaces` が無いとき)。
+    pub dir: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub enum InstallMsg {
+    Progress(String),
+    Item {
+        project_id: String,
+        title: String,
+        version: String,
+        result: Result<Installed, String>,
+    },
+    Finished {
+        backup_dir: Option<PathBuf>,
+    },
+}
+
+/// 導入を順番に実行する (置き換えるものは旧ファイルをバックアップへ退避)。結果は `emit` で通知。
+pub async fn run_installs(items: Vec<InstallItem>, emit: &(dyn Fn(InstallMsg) + Send + Sync)) {
+    let mut backups: Vec<(PathBuf, Backup)> = Vec::new();
+    let total = items.len();
+    for (i, it) in items.iter().enumerate() {
+        emit(InstallMsg::Progress(crate::i18n::tr_args(
+            "update.installing",
+            &[
+                ("0", (i + 1).to_string()),
+                ("1", total.to_string()),
+                ("2", it.title.clone()),
+            ],
+        )));
+        let dir = match &it.replaces {
+            Some((p, _)) => p.parent().map(Path::to_path_buf).unwrap_or(it.dir.clone()),
+            None => it.dir.clone(),
+        };
+        let result = async {
+            if it.sha1.is_empty() {
+                return Err(crate::t!("update.cannot_verify_no_sha1"));
+            }
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let bytes = download(&it.url).await?;
+            let idx = match backups.iter().position(|(d, _)| d == &dir) {
+                Some(i) => i,
+                None => {
+                    backups.push((dir.clone(), Backup::new(&dir)));
+                    backups.len() - 1
+                }
+            };
+            match &it.replaces {
+                Some((old, enabled)) => install(
+                    &mut backups[idx].1,
+                    old,
+                    *enabled,
+                    &it.filename,
+                    &bytes,
+                    &it.sha1,
+                ),
+                None => install_new(&dir, &it.filename, &bytes, &it.sha1),
+            }
+        }
+        .await;
+        emit(InstallMsg::Item {
+            project_id: it.project_id.clone(),
+            title: it.title.clone(),
+            version: it.version_number.clone(),
+            result,
+        });
+    }
+    let mut dir = None;
+    for (_, b) in &mut backups {
+        b.cleanup_if_empty();
+        if dir.is_none() {
+            dir = b.dir.clone();
+        }
+    }
+    emit(InstallMsg::Finished { backup_dir: dir });
 }
 
 async fn download(url: &str) -> Result<Vec<u8>, String> {

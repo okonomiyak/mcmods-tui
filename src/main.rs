@@ -266,6 +266,14 @@ async fn run(
         terminal.draw(|f| ui::draw_shell(f, shell))?;
         let _ = t.await;
     }
+    // 導入の途中で終了する場合も、ファイルが中途半端にならないよう完了を待つ
+    if shell.modrinth.installing {
+        shell.set_message(mcsrv_tui::t!("main.waiting_for_the_update"), false);
+        terminal.draw(|f| ui::draw_shell(f, shell))?;
+        for t in tasks.installs.drain(..) {
+            let _ = t.await;
+        }
+    }
     Ok(())
 }
 
@@ -331,6 +339,8 @@ struct Tasks {
     mods: ListTasks,
     plugins: ListTasks,
     procs: mcsrv_tui::server::proc::ProcManager,
+    /// Modrinth ビューアからの導入 (終了時は完了を待つ)。
+    installs: Vec<JoinHandle<()>>,
     emit: mcsrv_tui::server::proc::Emit,
 }
 
@@ -388,6 +398,7 @@ impl Tasks {
             mods: ListTasks::default(),
             plugins: ListTasks::default(),
             procs: Default::default(),
+            installs: Vec::new(),
             emit,
         }
     }
@@ -538,6 +549,19 @@ impl Tasks {
                         msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Browse(res),
                     });
                 });
+            }
+            ShellEffect::ModrinthInstall { generation, items } => {
+                let tx = tx.clone();
+                self.installs.retain(|t| !t.is_finished());
+                self.installs.push(tokio::spawn(async move {
+                    mcsrv_tui::update::run_installs(items, &|msg| {
+                        let _ = tx.send(AppEvent::Modrinth {
+                            generation,
+                            msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Install(msg),
+                        });
+                    })
+                    .await;
+                }));
             }
             ShellEffect::ModrinthIcon { generation, req } => {
                 let tx = tx.clone();

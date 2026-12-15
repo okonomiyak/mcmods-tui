@@ -157,6 +157,9 @@ impl Shell {
             self.request_upload();
             return fx;
         }
+        if name == "mods.modrinth" {
+            return self.jump_to_modrinth();
+        }
         if let Some(n) = count {
             for ch in n.to_string().chars() {
                 fx.extend(self.legacy_key(Key::plain(ch).to_event()));

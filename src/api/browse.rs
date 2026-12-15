@@ -243,9 +243,41 @@ pub struct ProjectVersion {
     pub loaders: Vec<String>,
     #[serde(default)]
     pub dependencies: Vec<PvDependency>,
+    #[serde(default)]
+    pub files: Vec<super::modrinth::VersionFile>,
 }
 
 impl ProjectVersion {
+    /// ダウンロードするファイル (primary、無ければ最初)。
+    pub fn primary_file(&self) -> Option<&super::modrinth::VersionFile> {
+        self.files.iter().find(|f| f.primary).or(self.files.first())
+    }
+
+    /// 必須依存のプロジェクト ID。
+    pub fn required_dep_ids(&self) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for d in &self.dependencies {
+            if d.dependency_type == "required"
+                && let Some(id) = d.project_id.as_ref().filter(|i| !i.is_empty())
+                && !v.contains(id)
+            {
+                v.push(id.clone());
+            }
+        }
+        v
+    }
+
+    /// サーバー (MC バージョン・ローダー) に対応しているか。分からない側は問わない。
+    pub fn compatible(&self, mc: Option<&str>, loaders: &[String]) -> bool {
+        let mc_ok = mc.is_none_or(|m| {
+            self.game_versions.is_empty() || self.game_versions.iter().any(|g| g == m)
+        });
+        let loader_ok = loaders.is_empty()
+            || self.loaders.is_empty()
+            || self.loaders.iter().any(|l| loaders.contains(l));
+        mc_ok && loader_ok
+    }
+
     pub fn required_deps(&self) -> usize {
         self.dependencies
             .iter()

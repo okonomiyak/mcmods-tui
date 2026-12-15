@@ -20,10 +20,14 @@ use crate::api::browse::{
 use crate::icon::{IconCache, IconOutcome, IconRequest, IconSlot, LRU_CAPACITY};
 use crate::mods::Loader;
 
+mod install;
+pub use install::InstalledRef;
+
 /// バックグラウンドからの結果。
 #[derive(Debug)]
 pub enum ModrinthMsg {
     Browse(BrowseRes),
+    Install(crate::update::InstallMsg),
     Icon(IconOutcome),
 }
 
@@ -105,6 +109,12 @@ pub struct Detail {
     /// 直近の描画での全行数 (スクロールの上限用)。
     total: usize,
     md: Option<(usize, usize, Vec<Line<'static>>)>,
+    /// 選択中のバージョン (導入の対象)。
+    pub vsel: usize,
+    /// 一覧から `I` で開いた: バージョンが届いたら最新の対応版の導入を確認する。
+    want_install: bool,
+    /// 選択が変わったので、描画で見える位置へスクロールする。
+    follow_sel: bool,
 }
 
 pub struct ModrinthTab {
@@ -118,8 +128,21 @@ pub struct ModrinthTab {
     pub plugin_loader: Option<Loader>,
     pub has_mods: bool,
     pub has_plugins: bool,
-    /// 導入済みのプロジェクト ID → 導入中のバージョン文字列。
-    pub installed: HashMap<String, Vec<String>>,
+    /// 導入済みのプロジェクト ID → ファイル (MOD / プラグイン一覧から)。
+    pub installed: HashMap<String, Vec<InstalledRef>>,
+    /// このセッションでここから導入したもの (一覧の再識別が済むまでの間)。
+    recent: HashMap<String, Vec<InstalledRef>>,
+    pub offline: bool,
+    pub mods_dir: std::path::PathBuf,
+    pub plugins_dir: std::path::PathBuf,
+    confirm: Option<install::Confirm>,
+    plan: Option<install::Plan>,
+    plan_n: u64,
+    install_gen: u64,
+    pub installing: bool,
+    install_ok: Vec<String>,
+    install_fail: Vec<String>,
+    refresh: (bool, bool),
     // ---- 検索の状態 ----
     pub plugin: bool,
     pub compat_only: bool,
@@ -176,6 +199,18 @@ impl ModrinthTab {
             has_mods: true,
             has_plugins: false,
             installed: HashMap::new(),
+            recent: HashMap::new(),
+            offline: false,
+            mods_dir: Default::default(),
+            plugins_dir: Default::default(),
+            confirm: None,
+            plan: None,
+            plan_n: 0,
+            install_gen: 0,
+            installing: false,
+            install_ok: Vec::new(),
+            install_fail: Vec::new(),
+            refresh: (false, false),
             plugin: false,
             compat_only: true,
             sort: Sort::Relevance,
@@ -325,7 +360,14 @@ impl ModrinthTab {
 
     /// 背景の結果を反映する。古い世代は捨てる。
     pub fn apply(&mut self, generation: u64, msg: ModrinthMsg, out: &mut Out) {
+        if generation & install::PLAN_BIT != 0 {
+            if let ModrinthMsg::Browse(res) = msg {
+                self.apply_plan(generation, res, out);
+            }
+            return;
+        }
         match msg {
+            ModrinthMsg::Install(m) => self.apply_install(generation, m, out),
             ModrinthMsg::Browse(BrowseRes::Search { params, result }) => {
                 if generation != self.search_gen {
                     return;
@@ -372,6 +414,7 @@ impl ModrinthTab {
                     }
                     d.versions = Some(result);
                 }
+                self.after_versions(&id, out);
             }
             ModrinthMsg::Icon(o) => {
                 if generation != self.project_gen {
@@ -403,14 +446,22 @@ impl ModrinthTab {
             return;
         };
         let id = hit.project_id.clone();
+        self.start_detail(id, Some(hit), false, out);
+    }
+
+    /// 詳細を開く (検索結果からでも、他のタブからの ID 指定でも)。
+    fn start_detail(&mut self, id: String, hit: Option<Hit>, want_install: bool, out: &mut Out) {
         if id.is_empty() {
             return;
         }
         self.project_gen += 1;
         self.versions_gen += 1;
+        self.plan = None;
+        self.plan_n += 1;
         let mut d = Detail {
             id: id.clone(),
-            hit: Some(hit),
+            hit,
+            want_install,
             ..Default::default()
         };
         d.project = self.project_cache.get(&id).cloned();
@@ -427,7 +478,12 @@ impl ModrinthTab {
         let Some(id) = self.detail.as_ref().map(|d| d.id.clone()) else {
             return;
         };
-        let (mc, loaders) = self.compat();
+        let force = self.detail.as_ref().is_some_and(|d| d.want_install);
+        let (mc, loaders) = if force {
+            (self.mc.clone(), self.loader_names())
+        } else {
+            self.compat()
+        };
         let gv: Vec<String> = mc.into_iter().collect();
         let key = versions_key(&id, &loaders, &gv);
         self.versions_gen += 1;
@@ -435,6 +491,7 @@ impl ModrinthTab {
             if let Some(d) = self.detail.as_mut() {
                 d.versions = Some(Ok(v));
             }
+            self.after_versions(&id, out);
             return;
         }
         if let Some(d) = self.detail.as_mut() {
@@ -483,9 +540,15 @@ impl ModrinthTab {
 
     fn close_detail(&mut self, out: &mut Out) {
         self.detail = None;
+        self.plan = None;
+        self.plan_n += 1;
         // 進行中の応答は世代で捨てる
         self.project_gen += 1;
         self.versions_gen += 1;
+        // 他のタブから詳細へ直接来たときは、一覧がまだ空
+        if self.hits.is_empty() && !self.loading {
+            self.begin_search(out);
+        }
         if self.list_dirty {
             self.list_dirty = false;
             self.begin_search(out);
@@ -526,7 +589,18 @@ impl ModrinthTab {
     }
 
     fn is_installed(&self, id: &str) -> bool {
-        self.installed.contains_key(id)
+        self.installed.contains_key(id) || self.recent.contains_key(id)
+    }
+
+    /// 導入済みのバージョン文字列。
+    fn installed_versions(&self, id: &str) -> Vec<String> {
+        self.installed
+            .get(id)
+            .into_iter()
+            .chain(self.recent.get(id))
+            .flatten()
+            .map(|r| r.version.clone())
+            .collect()
     }
 
     // ---------- キー ----------
@@ -578,7 +652,7 @@ fn versions_key(id: &str, loaders: &[String], gv: &[String]) -> String {
 
 impl Pane for ModrinthTab {
     fn captures_input(&self) -> bool {
-        self.input.is_some()
+        self.input.is_some() || self.confirm.is_some()
     }
 
     fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out) {
@@ -586,10 +660,15 @@ impl Pane for ModrinthTab {
             self.input_key(key, out);
             return;
         }
+        if self.confirm.is_some() {
+            self.confirm_key(key, out);
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // 共通
         match key.code {
             KeyCode::Char('F') if !ctrl => return self.toggle_filter(out),
+            KeyCode::Char('I') if !ctrl => return self.install_key(out),
             KeyCode::Char('o') if !ctrl => {
                 match self.page_url() {
                     Some(u) => {
@@ -615,6 +694,16 @@ impl Pane for ModrinthTab {
         if let Some(d) = &mut self.detail {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('h') | KeyCode::Left => self.close_detail(out),
+                KeyCode::Char(']') => {
+                    if let Some(Ok(v)) = &d.versions {
+                        d.vsel = (d.vsel + 1).min(v.len().saturating_sub(1));
+                        d.follow_sel = true;
+                    }
+                }
+                KeyCode::Char('[') => {
+                    d.vsel = d.vsel.saturating_sub(1);
+                    d.follow_sel = true;
+                }
                 _ => {
                     let total = d.total.max(1);
                     if let Some(s) = nav(d.scroll, total, self.rows, &key, count) {
@@ -689,7 +778,9 @@ impl Pane for ModrinthTab {
                 crate::t!("modrinth.hint_input")
             );
         }
-        if self.detail.is_some() {
+        if self.confirm.is_some() {
+            crate::t!("modrinth.install.hint_confirm")
+        } else if self.detail.is_some() {
             crate::t!("modrinth.hint_detail")
         } else {
             crate::t!("modrinth.hint")
@@ -724,6 +815,9 @@ impl Pane for ModrinthTab {
             self.draw_detail(f, area);
         } else {
             self.draw_list(f, area);
+        }
+        if let Some(t) = self.confirm_text() {
+            crate::ui::draw_wrapped_box(f, area, &t);
         }
     }
 }
@@ -881,8 +975,7 @@ impl ModrinthTab {
         let installed_versions = self
             .detail
             .as_ref()
-            .and_then(|d| self.installed.get(&d.id))
-            .cloned()
+            .map(|d| self.installed_versions(&d.id))
             .unwrap_or_default();
         let compat = self.compat_only;
         let title = {
@@ -990,7 +1083,7 @@ impl ModrinthTab {
             }
             _ => {}
         }
-        if self.installed.contains_key(&d.id) {
+        if self.installed.contains_key(&d.id) || self.recent.contains_key(&d.id) {
             head.push(Line::from(Span::styled(
                 crate::t!("modrinth.installed"),
                 Style::new().fg(Color::Green),
@@ -1042,6 +1135,7 @@ impl ModrinthTab {
             }
         }
         // バージョン
+        let mut ver_start = 0usize;
         lines.push(Line::from(""));
         let vt = if compat {
             crate::t!("modrinth.d.versions_compat")
@@ -1066,7 +1160,9 @@ impl ModrinthTab {
                 Style::new().fg(Color::DarkGray),
             ))),
             Some(Ok(v)) => {
-                for pv in v.iter().take(60) {
+                ver_start = lines.len();
+                d.vsel = d.vsel.min(v.len().min(60).saturating_sub(1));
+                for (vi, pv) in v.iter().take(60).enumerate() {
                     let color = match pv.version_type.as_str() {
                         "release" => Color::Green,
                         "beta" => Color::Yellow,
@@ -1084,7 +1180,9 @@ impl ModrinthTab {
                     if deps > 0 {
                         s.push_str(&format!("  {}", crate::t!("modrinth.d.deps", n = deps)));
                     }
+                    let mark = if vi == d.vsel { "▶ " } else { "  " };
                     let mut spans = vec![
+                        Span::raw(mark),
                         Span::styled(format!("{:<8}", pv.version_type), Style::new().fg(color)),
                         Span::raw(s),
                     ];
@@ -1094,7 +1192,11 @@ impl ModrinthTab {
                             Style::new().fg(Color::Green),
                         ));
                     }
-                    lines.push(Line::from(spans));
+                    let mut line = Line::from(spans);
+                    if vi == d.vsel {
+                        line = line.style(Style::new().add_modifier(Modifier::REVERSED));
+                    }
+                    lines.push(line);
                 }
                 if v.len() > 60 {
                     lines.push(Line::from(format!("  … (+{})", v.len() - 60)));
@@ -1102,6 +1204,15 @@ impl ModrinthTab {
             }
         }
         let max_scroll = lines.len().saturating_sub(self.rows);
+        if d.follow_sel {
+            d.follow_sel = false;
+            let row = ver_start + d.vsel;
+            if row < d.scroll {
+                d.scroll = row;
+            } else if row >= d.scroll + self.rows {
+                d.scroll = row + 1 - self.rows;
+            }
+        }
         d.scroll = d.scroll.min(max_scroll);
         let scroll = d.scroll;
         let id = d.id.clone();

@@ -136,6 +136,11 @@ pub enum ShellEffect {
         base: String,
         req: crate::api::browse::BrowseReq,
     },
+    /// Modrinth ビューアからの導入 (ダウンロード → 検証 → 差し替え)。
+    ModrinthInstall {
+        generation: u64,
+        items: Vec<crate::update::InstallItem>,
+    },
     /// Modrinth のアイコン取得。
     ModrinthIcon {
         generation: u64,

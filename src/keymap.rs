@@ -820,6 +820,34 @@ pub const ACTIONS: &[ActionDef] = &[
     ),
     // modrinth
     a(
+        "mods",
+        "mods.modrinth",
+        &["gm"],
+        "Modrinth のページへ (識別できなければ名前で検索)",
+        "Go to Modrinth (search by name if unidentified)",
+    ),
+    a(
+        "modrinth",
+        "modrinth.install",
+        &["I"],
+        "導入 (一覧: 最新の対応版 / 詳細: 選択中のバージョン)",
+        "Install (list: newest compatible / detail: the selected version)",
+    ),
+    a(
+        "modrinth.detail",
+        "modrinth.next_version",
+        &["]"],
+        "次のバージョンを選ぶ",
+        "Select the next version",
+    ),
+    a(
+        "modrinth.detail",
+        "modrinth.prev_version",
+        &["["],
+        "前のバージョンを選ぶ",
+        "Select the previous version",
+    ),
+    a(
         "modrinth",
         "modrinth.search",
         &["i"],
@@ -1282,7 +1310,7 @@ mod tests {
         let mut km = Keymap::defaults();
         km.set("normal", "g", Target::Action("mods.reload".into()))
             .unwrap();
-        let chain = ["mods", "normal", "global"];
+        let chain = ["worlds", "normal", "global"];
         let mut e = KeyEngine::default();
         // g だけでは決まらない
         assert_eq!(feed(&mut e, &km, &chain, "g"), vec![Step::Wait]);
