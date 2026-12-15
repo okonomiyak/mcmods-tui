@@ -294,6 +294,8 @@ pub const CONTEXTS: &[&str] = &[
     "config",
     "config.viewer",
     "server",
+    "modrinth",
+    "modrinth.detail",
 ];
 
 pub const ACTIONS: &[ActionDef] = &[
@@ -816,6 +818,92 @@ pub const ACTIONS: &[ActionDef] = &[
         "横スクロールを戻す",
         "Reset horizontal scroll",
     ),
+    // modrinth
+    a(
+        "mods",
+        "mods.modrinth",
+        &["gm"],
+        "Modrinth のページへ (識別できなければ名前で検索)",
+        "Go to Modrinth (search by name if unidentified)",
+    ),
+    a(
+        "modrinth",
+        "modrinth.install",
+        &["I"],
+        "導入 (一覧: 最新の対応版 / 詳細: 選択中のバージョン)",
+        "Install (list: newest compatible / detail: the selected version)",
+    ),
+    a(
+        "modrinth.detail",
+        "modrinth.next_version",
+        &["]"],
+        "次のバージョンを選ぶ",
+        "Select the next version",
+    ),
+    a(
+        "modrinth.detail",
+        "modrinth.prev_version",
+        &["["],
+        "前のバージョンを選ぶ",
+        "Select the previous version",
+    ),
+    a(
+        "modrinth",
+        "modrinth.search",
+        &["i"],
+        "検索語を入力 (Enter で検索)",
+        "Edit the query (Enter searches)",
+    ),
+    a(
+        "modrinth",
+        "modrinth.open",
+        &["<CR>"],
+        "詳細を開く",
+        "Open the details",
+    ),
+    a(
+        "modrinth",
+        "modrinth.filter",
+        &["F"],
+        "対応のみ / すべて",
+        "Compatible only / all",
+    ),
+    a(
+        "modrinth",
+        "modrinth.sort",
+        &["s"],
+        "並び順を切り替え",
+        "Cycle the sort order",
+    ),
+    a(
+        "modrinth",
+        "modrinth.type",
+        &["t"],
+        "MOD / プラグインを切り替え",
+        "Toggle mods / plugins",
+    ),
+    a("modrinth", "modrinth.reload", &["r"], "読み直す", "Reload"),
+    a(
+        "modrinth",
+        "modrinth.browser",
+        &["o"],
+        "プロジェクトページをブラウザで開く",
+        "Open the project page in the browser",
+    ),
+    a(
+        "modrinth",
+        "modrinth.copy",
+        &["y"],
+        "プロジェクトの URL をコピー",
+        "Copy the project URL",
+    ),
+    a(
+        "modrinth.detail",
+        "modrinth.back",
+        &["<Esc>", "h"],
+        "結果の一覧へ戻る",
+        "Back to the results",
+    ),
 ];
 
 pub fn action_def(name: &str) -> Option<&'static ActionDef> {
@@ -1222,7 +1310,7 @@ mod tests {
         let mut km = Keymap::defaults();
         km.set("normal", "g", Target::Action("mods.reload".into()))
             .unwrap();
-        let chain = ["mods", "normal", "global"];
+        let chain = ["worlds", "normal", "global"];
         let mut e = KeyEngine::default();
         // g だけでは決まらない
         assert_eq!(feed(&mut e, &km, &chain, "g"), vec![Step::Wait]);

@@ -120,7 +120,7 @@ fn tab_registry_per_server_type() {
     assert_eq!(
         tabs(&server_shell(d.path())),
         [
-            Overview, Mods, Settings, Logs, Worlds, Players, Config, Server
+            Overview, Mods, Settings, Logs, Worlds, Players, Config, Server, Modrinth
         ]
     );
     // Paper without a mods dir: plugins instead of mods
@@ -129,7 +129,7 @@ fn tab_registry_per_server_type() {
     assert_eq!(
         tabs(&server_shell(t.path())),
         [
-            Overview, Plugins, Settings, Logs, Worlds, Players, Config, Server
+            Overview, Plugins, Settings, Logs, Worlds, Players, Config, Server, Modrinth
         ]
     );
     // Paper with a plugins dir and a mods dir (hybrid)
@@ -138,7 +138,7 @@ fn tab_registry_per_server_type() {
     assert_eq!(
         tabs(&server_shell(t.path())),
         [
-            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config, Server
+            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config, Server, Modrinth
         ]
     );
     // a modded server that also has a plugins dir (e.g. Mohist/Arclight style)
@@ -147,7 +147,7 @@ fn tab_registry_per_server_type() {
     assert_eq!(
         tabs(&server_shell(t.path())),
         [
-            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config, Server
+            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config, Server, Modrinth
         ]
     );
 }

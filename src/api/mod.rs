@@ -1,5 +1,6 @@
 //! 更新チェック: Modrinth を先に引き、見つからなかったものを CurseForge で照合する。
 
+pub mod browse;
 pub mod curseforge;
 #[cfg(test)]
 pub(crate) mod mock;

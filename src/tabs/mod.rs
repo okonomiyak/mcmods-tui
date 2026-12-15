@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod logview;
+pub mod modrinth;
 pub mod overview;
 pub mod players;
 pub mod server;
@@ -28,6 +29,7 @@ pub enum TabId {
     Players,
     Config,
     Server,
+    Modrinth,
 }
 
 impl TabId {
@@ -42,6 +44,7 @@ impl TabId {
             TabId::Players => crate::t!("tab.players"),
             TabId::Config => crate::t!("tab.config"),
             TabId::Server => crate::t!("tab.server"),
+            TabId::Modrinth => crate::t!("tab.modrinth"),
         }
     }
 }
@@ -127,6 +130,22 @@ pub enum ShellEffect {
     Clipboard(String),
     /// ブラウザで URL を開く (できる範囲で)。
     OpenUrl(String),
+    /// Modrinth の閲覧 (検索・詳細・バージョン)。
+    Modrinth {
+        generation: u64,
+        base: String,
+        req: crate::api::browse::BrowseReq,
+    },
+    /// Modrinth ビューアからの導入 (ダウンロード → 検証 → 差し替え)。
+    ModrinthInstall {
+        generation: u64,
+        items: Vec<crate::update::InstallItem>,
+    },
+    /// Modrinth のアイコン取得。
+    ModrinthIcon {
+        generation: u64,
+        req: crate::icon::IconRequest,
+    },
     /// ログの読み込み。
     LoadLog { generation: u64, source: LogSource },
     /// ログの追記確認。

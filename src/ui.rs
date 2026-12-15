@@ -199,6 +199,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 TabId::Players => sh.players.draw(f, main, &ctx),
                 TabId::Config => sh.config.draw(f, main, &ctx),
                 TabId::Server => sh.srv.draw(f, main, &ctx),
+                TabId::Modrinth => sh.modrinth.draw(f, main, &ctx),
                 TabId::Mods | TabId::Plugins => {}
             }
             draw_pane_bottom(
@@ -218,23 +219,37 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
 }
 
 /// 長い確認文をメッセージ行に入りきらないので、折り返した枠で表示する。
-fn draw_wrapped_box(f: &mut Frame, area: Rect, text: &str) {
+pub(crate) fn draw_wrapped_box(f: &mut Frame, area: Rect, text: &str) {
     use ratatui::widgets::Wrap;
     let w = 76u16.min(area.width);
     let inner = w.saturating_sub(2).max(1) as usize;
-    let rows: usize = text
-        .chars()
-        .fold((0usize, 0usize), |(rows, col), c| {
-            let cw = Span::raw(c.to_string()).width();
-            if col + cw > inner {
-                (rows + 1, cw)
-            } else {
-                (rows, col + cw)
+    // ratatui の折り返し (単語単位。長すぎる語は文字単位) に近い形で行数を数える
+    let mut rows = 1usize;
+    let mut col = 0usize;
+    for word in text.split_inclusive(' ') {
+        let ww = Span::raw(word).width();
+        if ww <= inner {
+            if col + ww > inner && col > 0 {
+                rows += 1;
+                col = 0;
             }
-        })
-        .0
-        + 1;
-    let h = (rows as u16 + 2).min(area.height);
+            col += ww;
+        } else {
+            if col > 0 {
+                rows += 1;
+                col = 0;
+            }
+            for c in word.chars() {
+                let cw = Span::raw(c.to_string()).width();
+                if col + cw > inner {
+                    rows += 1;
+                    col = 0;
+                }
+                col += cw;
+            }
+        }
+    }
+    let h = (rows as u16 + 3).min(area.height);
     let [_, mid, _] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(h),

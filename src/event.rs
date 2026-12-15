@@ -64,6 +64,10 @@ pub enum AppEvent {
     Mclogs(crate::mclogs::MclogsMsg),
     /// コンフィグタブ (エディタの終了)。
     Config(crate::tabs::config::ConfigMsg),
+    Modrinth {
+        generation: u64,
+        msg: crate::tabs::modrinth::ModrinthMsg,
+    },
     /// 定期的な tick (追従・起動状態の確認用)。
     Tick,
 }

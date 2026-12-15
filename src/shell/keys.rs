@@ -63,6 +63,12 @@ impl Shell {
                 v.push("config");
             }
             TabId::Server => v.push("server"),
+            TabId::Modrinth => {
+                if self.modrinth.detail.is_some() {
+                    v.push("modrinth.detail");
+                }
+                v.push("modrinth");
+            }
         }
         v.push("normal");
         v.push("global");
@@ -150,6 +156,9 @@ impl Shell {
         if name == "logs.upload" {
             self.request_upload();
             return fx;
+        }
+        if name == "mods.modrinth" {
+            return self.jump_to_modrinth();
         }
         if let Some(n) = count {
             for ch in n.to_string().chars() {
@@ -247,6 +256,12 @@ impl Shell {
                 v.push("config");
             }
             TabId::Server => v.push("server"),
+            TabId::Modrinth => {
+                if self.modrinth.detail.is_some() {
+                    v.push("modrinth.detail");
+                }
+                v.push("modrinth");
+            }
         }
         v.push("normal");
         v.push("global");
