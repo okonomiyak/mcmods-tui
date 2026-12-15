@@ -461,6 +461,7 @@ impl App {
             | AppEvent::Log { .. }
             | AppEvent::Worlds { .. }
             | AppEvent::Players { .. }
+            | AppEvent::Config(_)
             | AppEvent::Tick => None,
             AppEvent::Scanned { generation, result } => {
                 if generation != self.generation {

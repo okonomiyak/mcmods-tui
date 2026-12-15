@@ -1,5 +1,6 @@
 //! サーバーディレクトリの判定と、サーバー種別・バージョンの検出。
 
+pub mod config;
 pub mod logs;
 pub mod overview;
 pub mod players;

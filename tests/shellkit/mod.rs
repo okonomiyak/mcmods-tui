@@ -19,6 +19,15 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+thread_local! {
+    /// The editor command used when a test presses `e` in the config tab.
+    pub static EDITOR: std::cell::RefCell<String> = std::cell::RefCell::new("true".to_string());
+}
+
+pub fn set_editor(cmd: &str) {
+    EDITOR.with(|c| *c.borrow_mut() = cmd.to_string());
+}
+
 pub fn server_shell(dir: &Path) -> Shell {
     let mut sh = Shell::new(
         dir.to_path_buf(),
@@ -156,6 +165,14 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                     generation: op,
                     msg: mcsrv_tui::tabs::players::PlayersMsg::Lookup(res),
                 })
+            }
+            ShellEffect::RunEditor { path } => {
+                let cmd = EDITOR.with(|c| c.borrow().clone());
+                Some(AppEvent::Config(
+                    mcsrv_tui::tabs::config::ConfigMsg::EditorDone(
+                        mcsrv_tui::server::config::run_editor(&cmd, &path),
+                    ),
+                ))
             }
             ShellEffect::ListLogs { generation, dir } => Some(AppEvent::Log {
                 generation,
