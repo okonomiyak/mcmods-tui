@@ -459,6 +459,7 @@ impl App {
             | AppEvent::Resize
             | AppEvent::Overview { .. }
             | AppEvent::Log { .. }
+            | AppEvent::Worlds { .. }
             | AppEvent::Tick => None,
             AppEvent::Scanned { generation, result } => {
                 if generation != self.generation {

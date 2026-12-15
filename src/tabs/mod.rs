@@ -3,6 +3,7 @@
 pub mod logview;
 pub mod overview;
 pub mod settings;
+pub mod worlds;
 
 use std::path::PathBuf;
 
@@ -20,6 +21,7 @@ pub enum TabId {
     Plugins,
     Settings,
     Logs,
+    Worlds,
 }
 
 impl TabId {
@@ -30,6 +32,7 @@ impl TabId {
             TabId::Plugins => "プラグイン",
             TabId::Settings => "設定",
             TabId::Logs => "ログ",
+            TabId::Worlds => "ワールド",
         }
     }
 }
@@ -52,6 +55,25 @@ pub enum ShellEffect {
     },
     /// ログ一覧の取得。
     ListLogs { generation: u64, dir: PathBuf },
+    /// ワールド・バックアップ・データパックの一覧。
+    LoadWorlds { generation: u64, dir: PathBuf },
+    /// ワールドのバックアップ (zip) を作る。
+    StartBackup {
+        op: u64,
+        dir: PathBuf,
+        level: String,
+        stamp: String,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
+    /// バックアップからの復元。
+    StartRestore {
+        op: u64,
+        dir: PathBuf,
+        level: String,
+        backup: PathBuf,
+        stamp: String,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
     /// ログの読み込み。
     LoadLog { generation: u64, source: LogSource },
     /// ログの追記確認。

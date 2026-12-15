@@ -10,11 +10,13 @@ use mcsrv_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
 use mcsrv_tui::mods::{Loader, scan_dir};
 use mcsrv_tui::server::logs::{list_sources, load, poll};
 use mcsrv_tui::server::overview::{compute_sizes, gather_quick, probe_status};
+use mcsrv_tui::server::worlds::{create_backup, restore_backup};
 use mcsrv_tui::server::{DirMode, classify, detect};
 use mcsrv_tui::shell::Shell;
 use mcsrv_tui::tabs::ShellEffect;
 use mcsrv_tui::tabs::logview::LogMsg;
 use mcsrv_tui::tabs::overview::OverviewMsg;
+use mcsrv_tui::tabs::worlds::{WorldsMsg, load_quick, load_sizes};
 use mcsrv_tui::ui;
 use mcsrv_tui::update::{UpdateMsg, run_updates};
 use tokio::sync::mpsc::UnboundedSender;
@@ -178,6 +180,7 @@ async fn run(
             break;
         }
     }
+    shell.worlds.cancel_running();
     for t in [&mut tasks.mods, &mut tasks.plugins] {
         if let Some(t) = t.icon.take() {
             t.abort();
@@ -297,6 +300,69 @@ impl Tasks {
                     let _ = tx.send(AppEvent::Overview {
                         generation,
                         msg: OverviewMsg::Status(st),
+                    });
+                });
+            }
+            ShellEffect::LoadWorlds { generation, dir } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let send = |msg| {
+                        let _ = tx.send(AppEvent::Worlds { generation, msg });
+                    };
+                    let quick = load_quick(&dir);
+                    let sizes = load_sizes(&dir, &quick);
+                    send(quick);
+                    send(sizes);
+                });
+            }
+            ShellEffect::StartBackup {
+                op,
+                dir,
+                level,
+                stamp,
+                cancel,
+            } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let last = std::cell::Cell::new(std::time::Instant::now());
+                    let res = create_backup(&dir, &level, &stamp, &cancel, &|p| {
+                        if last.get().elapsed() >= std::time::Duration::from_millis(100) {
+                            last.set(std::time::Instant::now());
+                            let _ = tx.send(AppEvent::Worlds {
+                                generation: op,
+                                msg: WorldsMsg::BackupProgress(p),
+                            });
+                        }
+                    });
+                    let _ = tx.send(AppEvent::Worlds {
+                        generation: op,
+                        msg: WorldsMsg::BackupDone(res),
+                    });
+                });
+            }
+            ShellEffect::StartRestore {
+                op,
+                dir,
+                level,
+                backup,
+                stamp,
+                cancel,
+            } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let last = std::cell::Cell::new(std::time::Instant::now());
+                    let res = restore_backup(&dir, &level, &backup, &stamp, &cancel, &|p| {
+                        if last.get().elapsed() >= std::time::Duration::from_millis(100) {
+                            last.set(std::time::Instant::now());
+                            let _ = tx.send(AppEvent::Worlds {
+                                generation: op,
+                                msg: WorldsMsg::RestoreProgress(p),
+                            });
+                        }
+                    });
+                    let _ = tx.send(AppEvent::Worlds {
+                        generation: op,
+                        msg: WorldsMsg::RestoreDone(res),
                     });
                 });
             }

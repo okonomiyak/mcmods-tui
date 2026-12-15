@@ -91,6 +91,56 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                 generation,
                 msg: OverviewMsg::Status(probe_status(&dir, &level, port)),
             }),
+            ShellEffect::LoadWorlds { generation, dir } => {
+                let quick = mcsrv_tui::tabs::worlds::load_quick(&dir);
+                let sizes = mcsrv_tui::tabs::worlds::load_sizes(&dir, &quick);
+                queue.extend(sh.handle_event(AppEvent::Worlds {
+                    generation,
+                    msg: quick,
+                }));
+                Some(AppEvent::Worlds {
+                    generation,
+                    msg: sizes,
+                })
+            }
+            ShellEffect::StartBackup {
+                op,
+                dir,
+                level,
+                stamp,
+                cancel,
+            } => Some(AppEvent::Worlds {
+                generation: op,
+                msg: mcsrv_tui::tabs::worlds::WorldsMsg::BackupDone(
+                    mcsrv_tui::server::worlds::create_backup(
+                        &dir,
+                        &level,
+                        &stamp,
+                        &cancel,
+                        &|_| {},
+                    ),
+                ),
+            }),
+            ShellEffect::StartRestore {
+                op,
+                dir,
+                level,
+                backup,
+                stamp,
+                cancel,
+            } => Some(AppEvent::Worlds {
+                generation: op,
+                msg: mcsrv_tui::tabs::worlds::WorldsMsg::RestoreDone(
+                    mcsrv_tui::server::worlds::restore_backup(
+                        &dir,
+                        &level,
+                        &backup,
+                        &stamp,
+                        &cancel,
+                        &|_| {},
+                    ),
+                ),
+            }),
             ShellEffect::ListLogs { generation, dir } => Some(AppEvent::Log {
                 generation,
                 msg: LogMsg::Sources(list_sources(&dir)),

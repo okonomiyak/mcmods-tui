@@ -13,6 +13,7 @@ use crate::server::{DirMode, ServerInfo, detect};
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
 use crate::tabs::settings::{E37, SettingsTab};
+use crate::tabs::worlds::WorldsTab;
 use crate::tabs::{DrawCtx, Out, Pane, ShellEffect, TabId};
 
 /// 非 MOD タブのコマンドライン入力。
@@ -47,6 +48,7 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     }
     v.push(TabId::Settings);
     v.push(TabId::Logs);
+    v.push(TabId::Worlds);
     v
 }
 
@@ -75,6 +77,7 @@ pub struct Shell {
     pub overview: OverviewTab,
     pub settings: SettingsTab,
     pub logs: LogsTab,
+    pub worlds: WorldsTab,
     pub server: ServerInfo,
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
@@ -132,6 +135,7 @@ impl Shell {
             overview: OverviewTab::new(),
             settings,
             logs: LogsTab::new(),
+            worlds: WorldsTab::new(),
             server,
             should_quit: false,
             help: false,
@@ -197,6 +201,7 @@ impl Shell {
             TabId::Overview => Some(&mut self.overview),
             TabId::Settings => Some(&mut self.settings),
             TabId::Logs => Some(&mut self.logs),
+            TabId::Worlds => Some(&mut self.worlds),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -206,6 +211,7 @@ impl Shell {
             TabId::Overview => Some(&self.overview),
             TabId::Settings => Some(&self.settings),
             TabId::Logs => Some(&self.logs),
+            TabId::Worlds => Some(&self.worlds),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -396,6 +402,11 @@ impl Shell {
                 if is_quick {
                     self.overview.probe(&mut out);
                 }
+                self.apply_out(out)
+            }
+            AppEvent::Worlds { generation, msg } => {
+                let mut out = self.out();
+                self.worlds.apply(generation, msg, &mut out);
                 self.apply_out(out)
             }
             AppEvent::Log { generation, msg } => {
@@ -627,6 +638,10 @@ impl Shell {
             KeyCode::BackTab => return self.tab_prev(None),
             KeyCode::Esc => {
                 self.count = None;
+                // 実行中の処理の中止など (タブ側に任せる)
+                if let Some(p) = self.pane_mut(id) {
+                    p.on_key(key, None, &mut out);
+                }
             }
             KeyCode::F(1) => self.help = true,
             KeyCode::Char('?') if !searchable && !ctrl => self.help = true,

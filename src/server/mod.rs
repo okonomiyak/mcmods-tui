@@ -3,6 +3,7 @@
 pub mod logs;
 pub mod overview;
 pub mod props;
+pub mod worlds;
 
 use std::fs;
 use std::io::Read;

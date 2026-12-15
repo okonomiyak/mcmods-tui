@@ -188,6 +188,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 TabId::Overview => sh.overview.draw(f, main, &ctx),
                 TabId::Settings => sh.settings.draw(f, main, &ctx),
                 TabId::Logs => sh.logs.draw(f, main, &ctx),
+                TabId::Worlds => sh.worlds.draw(f, main, &ctx),
                 TabId::Mods | TabId::Plugins => {}
             }
             draw_pane_bottom(f, bottom, &hint, &ruler, &showcmd, captures, input, message);

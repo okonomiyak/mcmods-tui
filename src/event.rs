@@ -39,6 +39,11 @@ pub enum AppEvent {
         generation: u64,
         msg: OverviewMsg,
     },
+    /// ワールドタブのデータ (一覧は再読込の世代、バックアップ・復元は操作番号)。
+    Worlds {
+        generation: u64,
+        msg: crate::tabs::worlds::WorldsMsg,
+    },
     /// ログタブのデータ (世代番号付き)。
     Log {
         generation: u64,
