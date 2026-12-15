@@ -260,6 +260,26 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                     result: result.1,
                 }))
             }
+            ShellEffect::Modrinth {
+                generation,
+                base,
+                req,
+            } => {
+                let res = std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(mcsrv_tui::api::browse::run(&base, req))
+                })
+                .join()
+                .unwrap();
+                Some(AppEvent::Modrinth {
+                    generation,
+                    msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Browse(res),
+                })
+            }
+            ShellEffect::ModrinthIcon { .. } => None,
             ShellEffect::Clipboard(t) => {
                 CLIPBOARD.with(|c| c.borrow_mut().push(t));
                 None

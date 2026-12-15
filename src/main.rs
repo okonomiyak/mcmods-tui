@@ -159,6 +159,8 @@ async fn run(
     shell.mods.picker = detect_picker(image_protocol);
     shell.mods.cache_dir = cache_dir();
     shell.plugins.picker = shell.mods.picker.clone();
+    shell.modrinth.picker = shell.mods.picker.clone();
+    shell.modrinth.cache_dir = cache_dir();
     shell.plugins.cache_dir = shell.mods.cache_dir.clone();
     terminal.clear()?;
     terminal.draw(|f| ui::draw_shell(f, shell))?;
@@ -521,6 +523,30 @@ impl Tasks {
                         id,
                         result,
                     }));
+                });
+            }
+            ShellEffect::Modrinth {
+                generation,
+                base,
+                req,
+            } => {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let res = mcsrv_tui::api::browse::run(&base, req).await;
+                    let _ = tx.send(AppEvent::Modrinth {
+                        generation,
+                        msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Browse(res),
+                    });
+                });
+            }
+            ShellEffect::ModrinthIcon { generation, req } => {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let out = load_icon(req).await;
+                    let _ = tx.send(AppEvent::Modrinth {
+                        generation,
+                        msg: mcsrv_tui::tabs::modrinth::ModrinthMsg::Icon(out),
+                    });
                 });
             }
             ShellEffect::OpenUrl(url) => open_url(&url),

@@ -17,6 +17,7 @@ pub fn tab_key(t: TabId) -> &'static str {
         TabId::Players => "players",
         TabId::Config => "config",
         TabId::Server => "server",
+        TabId::Modrinth => "modrinth",
     }
 }
 
@@ -54,6 +55,11 @@ impl Shell {
         let (lang, errors) = {
             let mut sh = host.shared.borrow_mut();
             self.km = sh.km.clone();
+            self.modrinth.base = sh
+                .options
+                .get("modrinth_api")
+                .cloned()
+                .unwrap_or_else(|| crate::api::modrinth::DEFAULT_BASE.to_string());
             self.mclogs_api = sh
                 .options
                 .get("mclogs_api")

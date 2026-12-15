@@ -199,6 +199,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 TabId::Players => sh.players.draw(f, main, &ctx),
                 TabId::Config => sh.config.draw(f, main, &ctx),
                 TabId::Server => sh.srv.draw(f, main, &ctx),
+                TabId::Modrinth => sh.modrinth.draw(f, main, &ctx),
                 TabId::Mods | TabId::Plugins => {}
             }
             draw_pane_bottom(

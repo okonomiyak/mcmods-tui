@@ -33,7 +33,8 @@ fn server_mode_has_the_tabs_in_order() {
             TabId::Worlds,
             TabId::Players,
             TabId::Config,
-            TabId::Server
+            TabId::Server,
+            TabId::Modrinth,
         ]
     );
     assert_eq!(sh.active_tab(), TabId::Overview);
@@ -48,7 +49,8 @@ fn server_mode_has_the_tabs_in_order() {
             "ワールド",
             "プレイヤー",
             "コンフィグ",
-            "サーバー"
+            "サーバー",
+            "Modrinth"
         ]
     );
 }
@@ -76,11 +78,12 @@ fn gt_and_gt_capital_cycle() {
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
     sk(&mut sh, "gt");
+    sk(&mut sh, "gt");
     assert_eq!(sh.active_tab(), TabId::Overview, "wraps around");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Server, "wraps backwards");
+    assert_eq!(sh.active_tab(), TabId::Modrinth, "wraps backwards");
     sk(&mut sh, "gT");
-    assert_eq!(sh.active_tab(), TabId::Config);
+    assert_eq!(sh.active_tab(), TabId::Server);
 }
 
 #[test]
@@ -95,10 +98,10 @@ fn count_gt_goes_to_absolute_tab() {
     sk(&mut sh, "9gt");
     assert_eq!(
         sh.active_tab(),
-        TabId::Server,
+        TabId::Modrinth,
         "out of range clamps to last"
     );
-    sk(&mut sh, "4gT");
+    sk(&mut sh, "5gT");
     assert_eq!(sh.active_tab(), TabId::Logs, "count backwards");
 }
 
@@ -125,7 +128,7 @@ fn tab_and_shift_tab() {
     sk(&mut sh, "<S-Tab>");
     assert_eq!(sh.active_tab(), TabId::Mods);
     sk(&mut sh, "<S-Tab><S-Tab>");
-    assert_eq!(sh.active_tab(), TabId::Server);
+    assert_eq!(sh.active_tab(), TabId::Modrinth);
 }
 
 #[test]
@@ -142,7 +145,7 @@ fn tab_commands() {
     sk(&mut sh, ":tab 1<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tablast<CR>");
-    assert_eq!(sh.active_tab(), TabId::Server);
+    assert_eq!(sh.active_tab(), TabId::Modrinth);
     sk(&mut sh, ":tabfirst<CR>");
     assert_eq!(sh.active_tab(), TabId::Overview);
     sk(&mut sh, ":tab 0<CR>");

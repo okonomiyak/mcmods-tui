@@ -17,6 +17,7 @@ use crate::mods::Loader;
 use crate::server::{DirMode, ServerInfo, detect};
 use crate::tabs::config::ConfigTab;
 use crate::tabs::logview::LogsTab;
+use crate::tabs::modrinth::ModrinthTab;
 use crate::tabs::overview::OverviewTab;
 use crate::tabs::players::PlayersTab;
 use crate::tabs::server::{ServerMsg, ServerTab};
@@ -60,6 +61,7 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     v.push(TabId::Players);
     v.push(TabId::Config);
     v.push(TabId::Server);
+    v.push(TabId::Modrinth);
     v
 }
 
@@ -91,6 +93,8 @@ pub struct Shell {
     pub worlds: WorldsTab,
     pub players: PlayersTab,
     pub config: ConfigTab,
+    /// Modrinth の閲覧 (読み取り専用)。
+    pub modrinth: ModrinthTab,
     /// サーバータブ (起動・停止・コンソール)。
     pub srv: ServerTab,
     /// 終了の確認 (サーバー起動中)。
@@ -160,6 +164,14 @@ impl Shell {
             SettingsTab::load(&mods_dir)
         };
         let mods_missing = mode == DirMode::Server && !mods_dir.is_dir();
+        let modrinth = {
+            let mut m = ModrinthTab::new();
+            m.auto_load = !opts.offline;
+            m.has_mods = tabs.contains(&TabId::Mods);
+            m.has_plugins = tabs.contains(&TabId::Plugins);
+            m.set_defaults(server.kind.is_plugin_server());
+            m
+        };
         Self {
             dir,
             mode,
@@ -177,6 +189,7 @@ impl Shell {
             worlds: WorldsTab::new(),
             players: PlayersTab::new(),
             config: ConfigTab::new(),
+            modrinth,
             srv: ServerTab::new(),
             quit_confirm: false,
             quit_after_stop: false,
@@ -301,6 +314,46 @@ impl Shell {
         }
     }
 
+    /// Modrinth タブに、サーバーの MC バージョン・ローダー・導入済みのプロジェクトを渡す。
+    pub fn sync_modrinth(&mut self) {
+        let m = &mut self.modrinth;
+        m.mc = if m.plugin {
+            self.plugins.mc_display().or(self.mods.mc_display())
+        } else {
+            self.mods.mc_display().or(self.plugins.mc_display())
+        }
+        .map(String::from);
+        m.mod_loader = self.mods.loader_display();
+        m.plugin_loader = self.plugins.loader_display();
+        let mut installed: std::collections::HashMap<String, Vec<String>> = Default::default();
+        for e in self.mods.entries.iter().chain(self.plugins.entries.iter()) {
+            if let Some(p) = &e.project {
+                installed
+                    .entry(p.id.clone())
+                    .or_default()
+                    .push(e.version.clone());
+            }
+        }
+        m.installed = installed;
+    }
+
+    /// `:mr <検索語>`: Modrinth タブへ移って検索する。
+    fn modrinth_search(&mut self, query: &str) -> Vec<ShellEffect> {
+        let Some(idx) = self.tabs.iter().position(|t| *t == TabId::Modrinth) else {
+            self.set_message(crate::t!("modrinth.no_tab"), true);
+            return Vec::new();
+        };
+        self.sync_modrinth();
+        self.modrinth.query = query.to_string();
+        // 開いたときの自動読み込みと二重にならないよう、先に読み込み済みにする
+        self.modrinth.loaded = true;
+        let mut fx = self.goto_tab(idx);
+        let mut out = self.out();
+        self.modrinth.begin_search(&mut out);
+        fx.extend(self.apply_out(out));
+        fx
+    }
+
     fn pane_mut(&mut self, id: TabId) -> Option<&mut dyn Pane> {
         match id {
             TabId::Overview => Some(&mut self.overview),
@@ -309,6 +362,10 @@ impl Shell {
             TabId::Worlds => Some(&mut self.worlds),
             TabId::Players => Some(&mut self.players),
             TabId::Config => Some(&mut self.config),
+            TabId::Modrinth => {
+                self.sync_modrinth();
+                Some(&mut self.modrinth)
+            }
             TabId::Server => Some(&mut self.srv),
             TabId::Mods | TabId::Plugins => None,
         }
@@ -322,6 +379,7 @@ impl Shell {
             TabId::Worlds => Some(&self.worlds),
             TabId::Players => Some(&self.players),
             TabId::Config => Some(&self.config),
+            TabId::Modrinth => Some(&self.modrinth),
             TabId::Server => Some(&self.srv),
             TabId::Mods | TabId::Plugins => None,
         }
@@ -510,6 +568,7 @@ impl Shell {
                 self.request_upload();
                 Some(Vec::new())
             }
+            c if c == "mr" || c.starts_with("mr ") => Some(self.modrinth_search(c[2..].trim())),
             "uploads" => {
                 self.show_uploads(0);
                 Some(Vec::new())
@@ -575,6 +634,12 @@ impl Shell {
                 self.apply_out(out)
             }
             AppEvent::Server(msg) => self.server_event(msg),
+            AppEvent::Modrinth { generation, msg } => {
+                let mut out = self.out();
+                self.sync_modrinth();
+                self.modrinth.apply(generation, msg, &mut out);
+                self.apply_out(out)
+            }
             AppEvent::Config(msg) => {
                 let mut out = self.out();
                 self.config.apply(msg, &mut out);

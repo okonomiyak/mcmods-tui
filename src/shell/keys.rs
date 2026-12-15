@@ -63,6 +63,12 @@ impl Shell {
                 v.push("config");
             }
             TabId::Server => v.push("server"),
+            TabId::Modrinth => {
+                if self.modrinth.detail.is_some() {
+                    v.push("modrinth.detail");
+                }
+                v.push("modrinth");
+            }
         }
         v.push("normal");
         v.push("global");
@@ -247,6 +253,12 @@ impl Shell {
                 v.push("config");
             }
             TabId::Server => v.push("server"),
+            TabId::Modrinth => {
+                if self.modrinth.detail.is_some() {
+                    v.push("modrinth.detail");
+                }
+                v.push("modrinth");
+            }
         }
         v.push("normal");
         v.push("global");
