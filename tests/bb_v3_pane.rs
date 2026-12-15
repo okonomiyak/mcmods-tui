@@ -351,7 +351,10 @@ async fn protocol_none_draws_no_icon_and_no_placeholder() {
 }
 
 fn q_count(app: &mut App) -> usize {
-    count(&render(app, 120, 40), "Q")
+    // Skip the title row: it shows the random temp directory name, which may contain a 'Q'.
+    let screen = render(app, 120, 40);
+    let body: String = screen.lines().skip(1).collect::<Vec<_>>().join("\n");
+    count(&body, "Q")
 }
 
 #[tokio::test]
