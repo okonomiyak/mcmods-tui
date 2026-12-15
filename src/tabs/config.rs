@@ -556,8 +556,8 @@ impl Pane for ConfigTab {
 
     fn hint(&self) -> String {
         match self.focus {
-            Focus::Tree => "j/k:移動 l/Enter:開く h:戻る e:エディタ /:名前検索 r:再読込 :h ヘルプ",
-            Focus::Viewer => "j/k:移動 /:検索 zh/zl:横スクロール e:エディタ Esc:ツリーへ :h ヘルプ",
+            Focus::Tree => "{k1:cursor.down}/{k1:cursor.up}:移動 {k1:config.open}/{k1:config.enter}:開く {k1:config.parent}:戻る {k1:config.edit}:エディタ {k1:search.forward}:名前検索 {k1:config.reload}:再読込 :h ヘルプ",
+            Focus::Viewer => "{k1:cursor.down}/{k1:cursor.up}:移動 {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール {k1:config.edit}:エディタ {k1:cancel}:ツリーへ :h ヘルプ",
         }
         .into()
     }
@@ -576,21 +576,10 @@ impl Pane for ConfigTab {
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "コンフィグタブ (config/ ・ <ワールド>/serverconfig/ ・ defaultconfigs/)",
-            "  ツリー: j / k / gg / G   移動 (数字つきも可)",
-            "          l / Enter        フォルダを開く / ファイルをビューアに表示",
-            "          Enter (ファイル)  ビューアへフォーカスを移す",
-            "          h                閉じる / 親へ移動",
-            "          / ? n N          ファイル名の検索 (必要なフォルダは自動で開く)",
-            "  ビューア: j / k / gg / G   移動 (Ctrl-d / Ctrl-u で半ページ)",
-            "          / ? n N          ファイル内の検索 (一致をハイライト)",
-            "          zh / zl / ← / →  横スクロール (0 で戻す)",
-            "  Esc                      ツリーへ戻る",
-            "  Ctrl-w h / l / w         ツリー / ビューアへ移動 / 切り替え",
-            "  e                        $VISUAL → $EDITOR (無ければ vi) で開く",
-            "                           (終わると画面とファイルを読み直す)",
-            "  r                        ツリーとファイルを再読込 (タブを開いたときも自動)",
+            "  ツリーとビューアの 2 つの領域があります (キーはビューア用の割り当てが優先されます)",
+            "  e は $VISUAL → $EDITOR (無ければ vi) で開き、終わると画面とファイルを読み直します",
             "  2 MB を超える / バイナリのファイルは中身を表示しません",
-            "  ※ このタブは e 以外でファイルを書き換えません",
+            "  ※ このタブは外部エディタ以外でファイルを書き換えません",
         ]
     }
 

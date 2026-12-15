@@ -472,7 +472,7 @@ impl Pane for LogsTab {
         if self.picker.is_some() {
             return "j/k:選択 Enter:開く Esc:閉じる".into();
         }
-        "G:末尾+追従 f:絞込 o:ファイル選択 /:検索 zh/zl:横スクロール :h ヘルプ".into()
+        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ".into()
     }
 
     fn ruler(&self) -> String {
@@ -486,14 +486,6 @@ impl Pane for LogsTab {
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "ログタブ",
-            "  j / k / gg / G       移動 (G は末尾へ移動して追従を再開。上へ動くと追従停止)",
-            "  Ctrl-d / Ctrl-u      半ページ下 / 上 (Ctrl-f / Ctrl-b で 1 ページ)",
-            "  f                    絞込を切り替え (ALL → WARN以上 → ERROR)",
-            "  o                    ファイル選択 (過去ログ .log / .log.gz、crash-reports)",
-            "  / ? n N              検索 (大文字小文字を区別せず、一致をハイライト)",
-            "  zh / zl / ← / →      横スクロール (長い行は折り返さず切り詰め)",
-            "  0                    横スクロールを戻す",
-            "  r / :e               読み直す",
             "  最新の 100000 行だけを保持します (古い行は省略)",
         ]
     }

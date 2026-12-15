@@ -4,6 +4,9 @@
 
 use std::path::PathBuf;
 
+mod keys;
+pub use keys::{Popup, expand_template};
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::{App, Effect, Mode, Options};
@@ -101,6 +104,13 @@ pub struct Shell {
     pub prefix: Option<char>,
     pub message: Option<ShellMessage>,
     pub tick: u64,
+    /// 有効なキーマップとキー列エンジン。
+    pub km: crate::keymap::Keymap,
+    pub engine: crate::keymap::KeyEngine,
+    /// `:keymaps` `:messages` のポップアップ。
+    pub popup: Option<Popup>,
+    /// 最近のメッセージ (`:messages`)。
+    pub messages: Vec<(String, bool)>,
 }
 
 impl Shell {
@@ -163,6 +173,10 @@ impl Shell {
             prefix: None,
             message: None,
             tick: 0,
+            km: crate::keymap::Keymap::defaults(),
+            engine: crate::keymap::KeyEngine::default(),
+            popup: None,
+            messages: Vec::new(),
         }
     }
 
@@ -322,6 +336,7 @@ impl Shell {
 
     fn apply_out(&mut self, out: Out) -> Vec<ShellEffect> {
         if let Some((t, e)) = out.message {
+            self.log_message(t.clone(), e);
             self.set_message(t, e);
         }
         self.route(out.effects)
@@ -337,6 +352,7 @@ impl Shell {
         self.active = idx;
         self.count = None;
         self.prefix = None;
+        self.engine.reset();
         self.input = None;
         self.message = None;
         let mut out = self.out();
@@ -465,6 +481,14 @@ impl Shell {
             return None;
         }
         match cmd {
+            "keymaps" => {
+                self.show_keymaps();
+                Some(Vec::new())
+            }
+            "messages" | "mes" => {
+                self.show_messages();
+                Some(Vec::new())
+            }
             "q" | "quit" | "qa" | "qall" => {
                 self.try_quit();
                 Some(Vec::new())
@@ -611,10 +635,8 @@ impl Shell {
 
     // ---------- キー ----------
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
-        if self.quit_confirm {
-            return self.quit_confirm_key(key);
-        }
+    /// 従来のハンドラへ 1 キー渡す (キーマップを通した後の実処理)。
+    pub(crate) fn legacy_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         let id = self.active_tab();
         if self.is_list_tab(id) {
             self.list_key(id, key)

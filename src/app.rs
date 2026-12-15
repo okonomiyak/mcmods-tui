@@ -82,6 +82,11 @@ pub struct App {
     pub plugin: bool,
     /// 下部にタブ切り替えのヒントを固定表示するか (サーバーモードのみ)。
     pub tab_hint: bool,
+    /// Shell が設定する表示用の上書き (キーマップを反映した文字列)。
+    pub hint_override: Option<String>,
+    pub tab_hint_text: String,
+    pub help_text: Option<Vec<String>>,
+    pub showcmd_override: Option<String>,
     pub offline: bool,
     pub generation: u64,
     pub show_help: bool,
@@ -220,6 +225,10 @@ impl App {
             hint_loader: None,
             plugin: false,
             tab_hint: false,
+            hint_override: None,
+            tab_hint_text: crate::ui::TAB_HINT.to_string(),
+            help_text: None,
+            showcmd_override: None,
             offline: opts.offline,
             generation: 1,
             show_help: false,
@@ -313,6 +322,9 @@ impl App {
 
     /// 入力途中のカウント・プレフィックス (showcmd)。
     pub fn showcmd(&self) -> String {
+        if let Some(s) = &self.showcmd_override {
+            return s.clone();
+        }
         let mut s = self.count.map(|c| c.to_string()).unwrap_or_default();
         if let Some(p) = self.prefix {
             s.push(p);

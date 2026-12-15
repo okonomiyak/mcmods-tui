@@ -544,9 +544,9 @@ impl Pane for WorldsTab {
             return c.prompt.clone();
         }
         match self.section {
-            Section::Worlds => "b:バックアップ []:セクション r:再読込 :q 終了".into(),
-            Section::Backups => "b:バックアップ R:復元 dd:削除 []:セクション Esc:中止".into(),
-            Section::Datapacks => "Space:有効/無効 b:バックアップ []:セクション".into(),
+            Section::Worlds => "{k1:worlds.backup}:バックアップ {k1:worlds.section_prev}{k1:worlds.section_next}:セクション {k1:worlds.reload}:再読込 :q 終了".into(),
+            Section::Backups => "{k1:worlds.backup}:バックアップ {k1:worlds.restore}:復元 {k1:worlds.delete_backup}:削除 {k1:worlds.section_prev}{k1:worlds.section_next}:セクション {k1:cancel}:中止".into(),
+            Section::Datapacks => "{k1:worlds.toggle_pack}:有効/無効 {k1:worlds.backup}:バックアップ {k1:worlds.section_prev}{k1:worlds.section_next}:セクション".into(),
         }
     }
 
@@ -562,16 +562,11 @@ impl Pane for WorldsTab {
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "ワールドタブ",
-            "  [ / ]                セクション (ワールド / バックアップ / データパック) を切り替え",
-            "  j / k / gg / G       移動",
-            "  b / :backup          ワールドのバックアップを作成 (backups/<level>-<UTC時刻>.zip。session.lock は除く)",
-            "  Esc / :backup cancel バックアップ・復元を中止 (作りかけのファイルは削除)",
+            "  :backup              ワールドのバックアップを作成 (backups/<level>-<UTC時刻>.zip。session.lock は除く)",
+            "  :backup cancel       バックアップ・復元を中止 (作りかけのファイルは削除)",
             "  起動中でコマンドを送れるとき: save-off → save-all flush → (保存完了を待つ) → バックアップ → 必ず save-on",
-            "  R                    (バックアップ欄) 選んだバックアップで復元。起動中 (推定) は拒否",
-            "                       現在のワールドは <level>.before-restore-<時刻> へ退避 (削除しません)",
-            "  dd                   (バックアップ欄) バックアップを完全に削除 (確認あり)",
-            "  Space                (データパック欄) 有効/無効 (datapacks ⇔ datapacks.disabled)。再起動か /reload で反映",
-            "  r                    再読込 (サイズも再計算)",
+            "  復元: 起動中 (推定) は拒否。現在のワールドは <level>.before-restore-<時刻> へ退避 (削除しません)",
+            "  データパックの有効/無効: datapacks ⇔ datapacks.disabled。再起動か /reload で反映",
             "  時刻は UTC です",
         ]
     }

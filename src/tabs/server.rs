@@ -1002,7 +1002,7 @@ impl Pane for ServerTab {
         if self.input.is_some() {
             return "入力中: Enter:送信 Esc:戻る ↑/↓:履歴 Ctrl-u:消去".into();
         }
-        "S:起動 X:停止 i:入力 /:検索 G:追従 :stop :kill :restart :startcmd :h ヘルプ".into()
+        "{k1:server.start}:起動 {k1:server.stop}:停止 {k1:server.input}:入力 {k1:search.forward}:検索 {k1:cursor.bottom}:追従 :stop :kill :restart :startcmd :h ヘルプ".into()
     }
 
     fn ruler(&self) -> String {
@@ -1016,14 +1016,11 @@ impl Pane for ServerTab {
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "サーバータブ (起動・停止・コンソール)",
-            "  S / :start           起動 (EULA 未同意なら確認。二重起動はしません)",
-            "  X                    停止 (確認あり) / :stop は確認なし。stop コマンドを送り、時間切れまで待つ",
+            "  :start 起動 (EULA 未同意なら確認。二重起動はしません) / :stop は確認なし。stop コマンドを送り、時間切れまで待つ",
             "  :kill                強制終了 (確認あり。ワールドが壊れる可能性)",
             "  :restart             停止して、正常終了したら起動",
-            "  :startcmd            起動コマンドと、その決まり方を表示",
-            "  i                    コマンド入力 (Enter 送信 / Esc 戻る / ↑↓ 履歴)",
-            "  j / k / gg / G       移動 (G は末尾へ + 追従) / Ctrl-d / Ctrl-u",
-            "  / ? n N              コンソール内の検索 / zh zl 横スクロール / :clear 画面を消す",
+            "  :startcmd            起動コマンドと、その決まり方を表示 / :clear 画面を消す",
+            "  コンソール入力中: Enter 送信 / Esc 戻る / ↑↓ 履歴",
             "  起動コマンド: mcsrv-tui.toml (start_command / java / jvm_args / stop_timeout_secs / stop_command)",
             "                無ければ自動判定 (run.sh / サーバー jar)。java は設定 > JAVA_HOME > PATH",
             "  送信先: 自分で起動 → 標準入力 / 別プロセス → RCON (enable-rcon=true と rcon.password) / なし",

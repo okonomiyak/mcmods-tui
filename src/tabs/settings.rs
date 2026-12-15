@@ -526,7 +526,7 @@ impl Pane for SettingsTab {
         if self.picker.is_some() {
             return "j/k:選択 Enter:決定 Esc:取消".into();
         }
-        "Space:切替 Enter/c:編集 u:戻す /:検索 :w 保存 :wq 保存して終了 :q! 破棄".into()
+        "{k1:settings.toggle_bool}:切替 {k:settings.edit}:編集 {k1:undo}:戻す {k1:search.forward}:検索 :w 保存 :wq 保存して終了 :q! 破棄".into()
     }
 
     fn ruler(&self) -> String {
@@ -540,11 +540,6 @@ impl Pane for SettingsTab {
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "設定タブ (server.properties)",
-            "  j / k / gg / G       移動 (Ctrl-d/u/f/b も使えます)",
-            "  Space                真偽値を切り替え (選択式は次の候補へ)",
-            "  Enter / c            値を編集 (選択式は候補一覧を開く。Esc で取消)",
-            "  u / Ctrl-r           編集を元に戻す / やり直す",
-            "  / ? n N              キー名を検索",
             "  :w                   保存 (初回は server.properties.bak に元の内容を退避)",
             "  :wq / :x             保存して終了",
             "  :q!                  未保存の編集を捨てて終了",

@@ -493,8 +493,8 @@ impl Pane for PlayersTab {
             return format!("{label}: {}  (Enter:決定 Esc:取消)", p.buf);
         }
         match self.kind {
-            ListKind::Ops => "a:追加 Enter:レベル p:人数制限無視 dd:削除 []:リスト切替".into(),
-            _ => "a:追加 dd:削除 []:リスト切替 r:再読込".into(),
+            ListKind::Ops => "{k1:players.add}:追加 {k1:players.op_level}:レベル {k1:players.bypass}:人数制限無視 {k1:players.delete}:削除 {k1:players.list_prev}{k1:players.list_next}:リスト切替".into(),
+            _ => "{k1:players.add}:追加 {k1:players.delete}:削除 {k1:players.list_prev}{k1:players.list_next}:リスト切替 {k1:players.reload}:再読込".into(),
         }
     }
 
@@ -510,14 +510,8 @@ impl Pane for PlayersTab {
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "プレイヤータブ",
-            "  [ / ]                ホワイトリスト / OP / BAN / IP BAN を切り替え",
-            "  j / k / gg / G       移動",
-            "  a                    追加 (プレイヤー名または IP。BAN は理由も入力)",
-            "                       UUID は usercache.json → (online-mode=true なら) Mojang API → (false なら) オフライン UUID",
-            "  Enter                (OP) 権限レベルを 1→2→3→4→1 と切り替え",
-            "  p                    (OP) bypassesPlayerLimit を切り替え",
-            "  dd                   削除 (確認あり)",
-            "  r                    ファイルを読み直す",
+            "  追加: プレイヤー名または IP (BAN は理由も入力)",
+            "  UUID は usercache.json → (online-mode=true なら) Mojang API → (false なら) オフライン UUID",
             "  書き込みごとに元のファイルを <ファイル>.bak へ退避 (初回のみ)。起動中 (推定) は確認します",
             "  起動中でコマンドを送れるとき (サーバータブの送信先が 標準入力 / RCON) は、ファイルではなくコマンドで変更:",
             "    whitelist add/remove, op/deop, ban, pardon, ban-ip, pardon-ip (権限レベル / bypass は停止中のみ)",

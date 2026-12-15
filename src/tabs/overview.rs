@@ -342,15 +342,13 @@ impl Pane for OverviewTab {
         if self.pending_eula {
             "EULA (https://aka.ms/MinecraftEULA) に同意しますか? (y/n)".into()
         } else {
-            "r:再読込 :eula:EULAに同意 :h ヘルプ :q 終了".into()
+            "{k1:overview.reload}:再読込 :eula:EULAに同意 :h ヘルプ :q 終了".into()
         }
     }
 
     fn help_lines(&self) -> &'static [&'static str] {
         &[
             "概要タブ",
-            "  r                    再読み込み (サイズ・起動状態も再計算)",
-            "  j / k                画面が狭いときのスクロール",
             "  :eula                EULA に同意 (eula.txt に eula=true を書く。確認あり)",
             "  起動状態は推定です (ポートへの接続と session.lock のロックで判定)",
         ]
