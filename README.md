@@ -14,11 +14,24 @@ Minecraft サーバーのディレクトリを管理する、vim 風キーバイ
 - **コンフィグ**: `config/` ・ `<ワールド>/serverconfig/` ・ `defaultconfigs/` のファイルを色付きで閲覧 (`e` で外部エディタ)
 - **サーバー**: サーバーの起動・停止・再起動とコンソール (このTUIが子プロセスとして起動する)
 
-## ビルドと実行
+## インストール
+
+[Rust](https://rustup.rs/) (1.85 以降) が入っていれば、次の 1 行で `mcsrv-tui` コマンドとして使えるようになります
+(`~/.cargo/bin` に入ります。rustup で入れた Rust なら PATH は設定済みです)。
 
 ```sh
-cargo build --release
-./target/release/mcsrv-tui [DIR] [--mc-version X] [--loader fabric|quilt|forge|neoforge] [--offline] [--image-protocol auto|halfblocks|sixel|kitty|iterm2|none]
+cargo install --git https://github.com/okonomiyak/mcmods-tui --locked
+```
+
+手元にクローンしてある場合は、そのフォルダで `cargo install --path . --locked` でも同じです。
+更新するときは同じコマンドに `--force` を付けて実行し直します。アンインストールは `cargo uninstall mcsrv-tui` です。
+
+インストールせずに試すだけなら、クローンしたフォルダで `cargo run --release -- <サーバーのフォルダ>` でも動きます。
+
+## 実行
+
+```sh
+mcsrv-tui [DIR] [--mc-version X] [--loader fabric|quilt|forge|neoforge] [--offline] [--image-protocol auto|halfblocks|sixel|kitty|iterm2|none]
 ```
 
 | オプション | 説明 |
