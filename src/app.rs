@@ -78,6 +78,10 @@ pub struct App {
     /// サーバーディレクトリから検出した値 (CLI > これ > MOD からの推定)。
     pub hint_mc: Option<String>,
     pub hint_loader: Option<Loader>,
+    /// プラグイン一覧か (`plugins/`)。表示・確認文言と退避先が変わる。
+    pub plugin: bool,
+    /// 下部にタブ切り替えのヒントを固定表示するか (サーバーモードのみ)。
+    pub tab_hint: bool,
     pub offline: bool,
     pub generation: u64,
     pub show_help: bool,
@@ -214,6 +218,8 @@ impl App {
             detected_loader: None,
             hint_mc: None,
             hint_loader: None,
+            plugin: false,
+            tab_hint: false,
             offline: opts.offline,
             generation: 1,
             show_help: false,
@@ -449,7 +455,8 @@ impl App {
     pub fn handle_event(&mut self, ev: AppEvent) -> Option<Effect> {
         match ev {
             AppEvent::Key(k) => self.handle_key(k),
-            AppEvent::Resize
+            AppEvent::Plugins(_)
+            | AppEvent::Resize
             | AppEvent::Overview { .. }
             | AppEvent::Log { .. }
             | AppEvent::Tick => None,
@@ -1126,13 +1133,18 @@ impl App {
         }
         let hi = hi.min(self.last_index());
         let idxs: Vec<usize> = (lo..=hi).map(|p| self.view[p]).collect();
+        let note = if self.plugin {
+            "(プラグインのデータフォルダ plugins/<名前>/ は削除しません) "
+        } else {
+            ""
+        };
         let mut prompt = if idxs.len() == 1 {
             format!(
-                "{} を削除します。よろしいですか? (y/n)",
+                "{} を削除します。{note}よろしいですか? (y/n)",
                 self.entries[idxs[0]].name
             )
         } else {
-            format!("{}件を削除します。よろしいですか? (y/n)", idxs.len())
+            format!("{}件を削除します。{note}よろしいですか? (y/n)", idxs.len())
         };
         if let Some(w) = self.dependency_warning(&idxs) {
             prompt.push(' ');
@@ -1202,7 +1214,10 @@ impl App {
             self.redo.clear();
             if errors.is_empty() {
                 self.set_message(
-                    format!("{n}件を削除しました (mods_backup/{stamp}/ に移動、u で元に戻せます)"),
+                    format!(
+                        "{n}件を削除しました ({}/{stamp}/ に移動、u で元に戻せます)",
+                        crate::update::backup_root_name(&self.dir)
+                    ),
                     false,
                 );
                 return;

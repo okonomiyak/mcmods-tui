@@ -239,6 +239,11 @@ pub fn loader_from_modrinth(name: &str) -> Option<Loader> {
         "quilt" => Some(Loader::Quilt),
         "forge" => Some(Loader::Forge),
         "neoforge" => Some(Loader::NeoForge),
+        "paper" => Some(Loader::Paper),
+        "spigot" => Some(Loader::Spigot),
+        "bukkit" => Some(Loader::Bukkit),
+        "purpur" => Some(Loader::Purpur),
+        "folia" => Some(Loader::Folia),
         _ => None,
     }
 }

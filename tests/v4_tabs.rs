@@ -325,3 +325,30 @@ fn background_results_for_other_tabs_do_not_disturb_the_active_tab() {
     assert_eq!(sh.active_tab(), TabId::Settings);
     assert!(sh.overview.data.status.is_some());
 }
+
+#[test]
+fn tab_hint_is_always_in_the_footer_and_survives_narrow_widths() {
+    let (_d, mut sh) = shell();
+    for tab in 1..=4 {
+        sk(&mut sh, &format!("{tab}gt"));
+        for w in [120u16, 60, 24] {
+            let s = render(&mut sh, w, 20);
+            let last = s.lines().rfind(|l| !l.trim().is_empty()).unwrap();
+            assert!(
+                last.contains("gt/Tab:次のタブ"),
+                "tab {tab} width {w}: {last:?}"
+            );
+        }
+    }
+    // also when the MOD folder is missing, and not in legacy mode
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "server.properties", "");
+    let mut sh = server_shell(d.path());
+    sk(&mut sh, "2gt");
+    let s = render(&mut sh, 60, 10);
+    assert!(s.contains("gt/Tab:次のタブ"));
+    let t = tempfile::tempdir().unwrap();
+    write(t.path(), "a.jar", "x");
+    let mut sh = shell_with_mode(t.path(), DirMode::ModsOnly);
+    assert!(!render(&mut sh, 100, 10).contains("gt/Tab"));
+}

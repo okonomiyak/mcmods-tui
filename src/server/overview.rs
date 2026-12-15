@@ -196,10 +196,12 @@ pub fn size_targets(level: &str) -> Vec<String> {
         format!("{level}_nether"),
         format!("{level}_the_end"),
         "mods".into(),
+        "plugins".into(),
         "config".into(),
         "logs".into(),
         "crash-reports".into(),
         "mods_backup".into(),
+        "plugins_backup".into(),
     ]
 }
 

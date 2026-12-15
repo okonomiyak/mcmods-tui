@@ -112,37 +112,52 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
     draw_tab_bar(f, sh, bar);
     let ctx = sh.draw_ctx();
     match sh.active_tab() {
-        TabId::Mods => {
-            if sh.mods_missing {
+        id @ (TabId::Mods | TabId::Plugins) => {
+            let plugin = id == TabId::Plugins;
+            let (missing, mdir, name) = if plugin {
+                (sh.plugins_missing, sh.plugins_dir.clone(), "plugins")
+            } else {
+                (sh.mods_missing, sh.mods_dir.clone(), "mods")
+            };
+            let app = if plugin {
+                &mut sh.plugins
+            } else {
+                &mut sh.mods
+            };
+            if missing {
                 let [main, bottom] =
                     Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(""),
-                        Line::from(format!(
-                            "  mods フォルダがありません: {}",
-                            sh.mods_dir.display()
-                        )),
+                        Line::from(format!("  {name} フォルダがありません: {}", mdir.display())),
                         Line::from("  フォルダを作ったあと r で読み込めます"),
                     ])
-                    .block(Block::bordered().title(" MOD ")),
+                    .block(Block::bordered().title(if plugin {
+                        " プラグイン "
+                    } else {
+                        " MOD "
+                    })),
                     main,
                 );
-                let msg = sh.mods.message.clone();
+                let msg = app.message.clone();
                 let (text, style) = match msg {
                     Some(m) if m.error => (m.text, Style::new().fg(Color::Red)),
                     Some(m) => (m.text, Style::new()),
                     None => (
-                        "r:再読込 gt:次のタブ :q 終了".to_string(),
+                        "r:再読込 :q 終了".to_string(),
                         Style::new().fg(Color::DarkGray),
                     ),
                 };
-                f.render_widget(Paragraph::new(text).style(style), bottom);
-                if sh.mods.show_help {
+                let [left, tab, _, _] = bottom_layout(bottom, 0, true);
+                f.render_widget(Paragraph::new(text).style(style), left);
+                render_tab_hint(f, tab);
+                if app.show_help {
                     draw_help(f, body, crate::shell::GLOBAL_HELP, HELP_LINES);
                 }
             } else {
-                draw_with(f, &mut sh.mods, body, crate::shell::GLOBAL_HELP);
+                app.tab_hint = true;
+                draw_with(f, app, body, crate::shell::GLOBAL_HELP);
             }
         }
         id => {
@@ -173,7 +188,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 TabId::Overview => sh.overview.draw(f, main, &ctx),
                 TabId::Settings => sh.settings.draw(f, main, &ctx),
                 TabId::Logs => sh.logs.draw(f, main, &ctx),
-                TabId::Mods => {}
+                TabId::Mods | TabId::Plugins => {}
             }
             draw_pane_bottom(f, bottom, &hint, &ruler, &showcmd, captures, input, message);
             if help {
@@ -217,14 +232,9 @@ fn draw_pane_bottom(
     input: Option<crate::shell::InputState>,
     message: Option<crate::shell::ShellMessage>,
 ) {
-    let ruler_w = (ruler.chars().count() as u16 + 2).min(area.width);
-    let show_w = 6u16.min(area.width.saturating_sub(ruler_w));
-    let [left, mid, right] = Layout::horizontal([
-        Constraint::Min(0),
-        Constraint::Length(show_w),
-        Constraint::Length(ruler_w),
-    ])
-    .areas(area);
+    let ruler_w = ruler.chars().count() as u16 + 2;
+    let [left, tab, mid, right] = bottom_layout(area, ruler_w, true);
+    render_tab_hint(f, tab);
     let mut cursor_x = None;
     let (text, style) = if captures {
         (
@@ -388,7 +398,14 @@ fn draw_icon(f: &mut Frame, app: &mut App, e: &crate::mods::ModEntry, area: Rect
 
 fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::bordered()
-        .title_top(Line::from(format!(" mods: {} ", app.dir.display())).left_aligned())
+        .title_top(
+            Line::from(format!(
+                " {}: {} ",
+                if app.plugin { "plugins" } else { "mods" },
+                app.dir.display()
+            ))
+            .left_aligned(),
+        )
         .title_top(
             Line::from(format!(
                 " 絞込:{} 並び:{} ",
@@ -483,17 +500,48 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_stateful_widget(table, area, &mut app.table);
 }
 
-fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
-    let showcmd = app.showcmd();
-    let ruler = app.ruler();
-    let ruler_w = (ruler.chars().count() as u16 + 2).min(area.width);
-    let show_w = 6u16.min(area.width.saturating_sub(ruler_w));
-    let [left, mid, right] = Layout::horizontal([
+/// 全タブ共通で下部に固定表示するタブ切り替えのヒント。
+pub const TAB_HINT: &str = "gt/Tab:次のタブ";
+
+/// 下部バーの分割: (本文, タブのヒント, 入力中のキー, ルーラー)。狭いときは本文から削る。
+fn bottom_layout(area: Rect, ruler_w: u16, tab_hint: bool) -> [Rect; 4] {
+    let tab_w = if tab_hint {
+        (Line::from(TAB_HINT).width() as u16 + 1).min(area.width)
+    } else {
+        0
+    };
+    let rest = area.width - tab_w;
+    let ruler_w = ruler_w.min(rest);
+    let show_w = 6u16.min(rest - ruler_w);
+    let [left, tab, mid, right] = Layout::horizontal([
         Constraint::Min(0),
+        Constraint::Length(tab_w),
         Constraint::Length(show_w),
         Constraint::Length(ruler_w),
     ])
     .areas(area);
+    [left, tab, mid, right]
+}
+
+fn render_tab_hint(f: &mut Frame, area: Rect) {
+    if area.width > 0 {
+        f.render_widget(
+            Paragraph::new(Line::from(TAB_HINT))
+                .style(Style::new().fg(Color::Cyan))
+                .right_aligned(),
+            area,
+        );
+    }
+}
+
+fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
+    let showcmd = app.showcmd();
+    let ruler = app.ruler();
+    let ruler_w = ruler.chars().count() as u16 + 2;
+    let [left, tab, mid, right] = bottom_layout(area, ruler_w, app.tab_hint);
+    if app.tab_hint {
+        render_tab_hint(f, tab);
+    }
 
     let (text, style, cursor_x): (Line, Style, Option<usize>) = if let Some(c) = &app.confirm {
         (

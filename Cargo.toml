@@ -21,6 +21,8 @@ sha1 = "0.11.0"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toml = "1.2.3"
 zip = "9.9.0"
+yaml-rust2 = "0.13.2"
+fastnbt = "2.6.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

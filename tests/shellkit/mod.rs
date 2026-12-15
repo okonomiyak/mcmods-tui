@@ -61,6 +61,14 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                 })
             }
             ShellEffect::Mods(_) => None,
+            ShellEffect::Plugins(Effect::Reload) => {
+                let result = scan_dir(&sh.plugins.dir).map_err(|e| format!("{e:#}"));
+                Some(AppEvent::Plugins(Box::new(AppEvent::Scanned {
+                    generation: sh.plugins.generation,
+                    result,
+                })))
+            }
+            ShellEffect::Plugins(_) => None,
             ShellEffect::LoadOverview { generation, dir } => {
                 let quick = gather_quick(&dir);
                 let level = quick.level_name.clone();

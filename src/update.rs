@@ -52,12 +52,22 @@ pub struct Backup {
     pub dir: Option<PathBuf>,
 }
 
+/// 退避先フォルダ名 (`plugins/` なら `plugins_backup`、それ以外は `mods_backup`)。
+pub fn backup_root_name(dir: &Path) -> &'static str {
+    let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if canon.file_name().is_some_and(|n| n == "plugins") {
+        "plugins_backup"
+    } else {
+        "mods_backup"
+    }
+}
+
 impl Backup {
     pub fn new(mods_dir: &Path) -> Self {
         let canon = std::fs::canonicalize(mods_dir).unwrap_or_else(|_| mods_dir.to_path_buf());
         let base = canon.parent().unwrap_or(&canon).to_path_buf();
         Self {
-            root: base.join("mods_backup"),
+            root: base.join(backup_root_name(&canon)),
             dir: None,
         }
     }

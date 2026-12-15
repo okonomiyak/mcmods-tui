@@ -14,6 +14,8 @@ use crate::update::UpdateMsg;
 #[derive(Debug)]
 pub enum AppEvent {
     Key(KeyEvent),
+    /// プラグイン一覧宛てのイベント (中身は MOD 一覧と同じ種類)。
+    Plugins(Box<AppEvent>),
     Resize,
     /// フォルダ走査の完了 (世代番号付き)。
     Scanned {

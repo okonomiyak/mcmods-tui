@@ -192,6 +192,18 @@ impl OverviewTab {
             v.push(kv("更新あり", format!("{u}件")));
         }
 
+        if let Some(pc) = ctx.plugin_counts {
+            v.push(Line::from(""));
+            v.push(head("プラグイン"));
+            match pc {
+                None => v.push(kv("状態", "plugins フォルダがありません".into())),
+                Some((t, e, d, u)) => {
+                    v.push(kv("件数", format!("{t}件 (有効 {e} / 無効 {d})")));
+                    v.push(kv("更新あり", format!("{u}件")));
+                }
+            }
+        }
+
         v.push(Line::from(""));
         v.push(head("クラッシュレポート"));
         match &q.crash {
@@ -303,7 +315,7 @@ impl Pane for OverviewTab {
         if self.pending_eula {
             "EULA (https://aka.ms/MinecraftEULA) に同意しますか? (y/n)".into()
         } else {
-            "r:再読込 :eula:EULAに同意 gt:次のタブ :h ヘルプ :q 終了".into()
+            "r:再読込 :eula:EULAに同意 :h ヘルプ :q 終了".into()
         }
     }
 
