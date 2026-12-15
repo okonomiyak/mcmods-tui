@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use mcmods_tui::app::App;
-use mcmods_tui::mods::testutil::build_jar_bytes;
-use mcmods_tui::ui::draw;
+use mcsrv_tui::app::App;
+use mcsrv_tui::mods::testutil::build_jar_bytes;
+use mcsrv_tui::ui::draw;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::{Value, json};
@@ -128,7 +128,7 @@ pub fn visible_names(app: &App) -> Vec<String> {
         .collect()
 }
 
-pub fn entry<'a>(app: &'a App, name: &str) -> &'a mcmods_tui::mods::ModEntry {
+pub fn entry<'a>(app: &'a App, name: &str) -> &'a mcsrv_tui::mods::ModEntry {
     app.entries
         .iter()
         .find(|e| e.name == name)
@@ -247,9 +247,9 @@ pub fn online_app(dir: &Path) -> App {
         dir.to_path_buf(),
         None,
         None,
-        mcmods_tui::app::Options { offline: false },
+        mcsrv_tui::app::Options { offline: false },
     );
-    app.set_entries(mcmods_tui::mods::scan_dir(dir).unwrap());
+    app.set_entries(mcsrv_tui::mods::scan_dir(dir).unwrap());
     app.view_rows = 10;
     app
 }

@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Parser;
-use mcmods_tui::api::{CheckConfig, run_check};
-use mcmods_tui::app::{App, Effect, Options};
-use mcmods_tui::event::{AppEvent, spawn_input_thread};
-use mcmods_tui::export::{ExportFormat, run_cli};
-use mcmods_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
-use mcmods_tui::mods::{Loader, scan_dir};
-use mcmods_tui::ui;
-use mcmods_tui::update::{UpdateMsg, run_updates};
+use mcsrv_tui::api::{CheckConfig, run_check};
+use mcsrv_tui::app::{App, Effect, Options};
+use mcsrv_tui::event::{AppEvent, spawn_input_thread};
+use mcsrv_tui::export::{ExportFormat, run_cli};
+use mcsrv_tui::icon::{ImageProtocol, cache_dir, detect_picker, load_icon};
+use mcsrv_tui::mods::{Loader, scan_dir};
+use mcsrv_tui::ui;
+use mcsrv_tui::update::{UpdateMsg, run_updates};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
@@ -166,7 +166,7 @@ async fn run(
 /// 古いアイコン取得は中止して、新しい取得を始める。
 fn start_icon(
     task: &mut Option<JoinHandle<()>>,
-    req: mcmods_tui::icon::IconRequest,
+    req: mcsrv_tui::icon::IconRequest,
     tx: UnboundedSender<AppEvent>,
 ) {
     if let Some(t) = task.take() {

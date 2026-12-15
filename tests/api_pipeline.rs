@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use mcmods_tui::api::{CheckConfig, CheckItem, CheckMsg, Source, UpdateStatus, run_check};
-use mcmods_tui::mods::Loader;
+use mcsrv_tui::api::{CheckConfig, CheckItem, CheckMsg, Source, UpdateStatus, run_check};
+use mcsrv_tui::mods::Loader;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -253,7 +253,7 @@ async fn user_agent_and_request_bodies() {
     let id = mr.find("/v2/version_files");
     assert_eq!(id.len(), 1);
     let ua = id[0].headers.get("user-agent").cloned().unwrap_or_default();
-    assert!(ua.contains("mcmods-tui"), "ua={ua}");
+    assert!(ua.contains("mcsrv-tui"), "ua={ua}");
     let body: Value = serde_json::from_str(&id[0].body).unwrap();
     assert_eq!(body["algorithm"], "sha1");
     assert_eq!(body["hashes"], json!(["aa"]));
@@ -263,7 +263,7 @@ async fn user_agent_and_request_bodies() {
         up[0]
             .headers
             .get("user-agent")
-            .is_some_and(|u| u.contains("mcmods-tui"))
+            .is_some_and(|u| u.contains("mcsrv-tui"))
     );
     let body: Value = serde_json::from_str(&up[0].body).unwrap();
     assert_eq!(body["algorithm"], "sha1");

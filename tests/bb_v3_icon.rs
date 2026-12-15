@@ -4,13 +4,13 @@ mod bb;
 mod common;
 
 use bb::*;
-use mcmods_tui::api::{CheckConfig, CheckItem, CheckMsg, run_check};
-use mcmods_tui::icon::{
+use mcsrv_tui::api::{CheckConfig, CheckItem, CheckMsg, run_check};
+use mcsrv_tui::icon::{
     IconCache, IconOutcome, IconRequest, IconSlot, cache_dir_with, cache_file_name, decode,
     load_icon, read_jar_icon,
 };
-use mcmods_tui::mods::testutil::build_jar_bytes;
-use mcmods_tui::mods::{Loader, scan_dir};
+use mcsrv_tui::mods::testutil::build_jar_bytes;
+use mcsrv_tui::mods::{Loader, scan_dir};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::io::Cursor;
@@ -233,7 +233,7 @@ async fn no_icon_declared_means_no_icon_path() {
 }
 
 fn fabric_jar_plain() -> Vec<u8> {
-    mcmods_tui::mods::testutil::fabric_jar("m", "M", "1")
+    mcsrv_tui::mods::testutil::fabric_jar("m", "M", "1")
 }
 
 #[tokio::test]
@@ -517,22 +517,22 @@ async fn oversized_remote_body_is_not_loaded_unbounded() {
 fn cache_dir_prefers_xdg_then_home_cache() {
     assert_eq!(
         cache_dir_with(false, Some("/x/cache"), Some("/home/u"), None),
-        Some(PathBuf::from("/x/cache/mcmods-tui/icons"))
+        Some(PathBuf::from("/x/cache/mcsrv-tui/icons"))
     );
     assert_eq!(
         cache_dir_with(false, None, Some("/home/u"), None),
-        Some(PathBuf::from("/home/u/.cache/mcmods-tui/icons"))
+        Some(PathBuf::from("/home/u/.cache/mcsrv-tui/icons"))
     );
     assert_eq!(
         cache_dir_with(false, Some(""), Some("/home/u"), None),
-        Some(PathBuf::from("/home/u/.cache/mcmods-tui/icons")),
+        Some(PathBuf::from("/home/u/.cache/mcsrv-tui/icons")),
         "empty XDG_CACHE_HOME is treated as unset"
     );
     assert_eq!(cache_dir_with(false, None, None, None), None);
     let w = cache_dir_with(true, None, Some("C:\\Users\\u"), Some("C:\\Local")).unwrap();
     let s = w.to_string_lossy().into_owned();
     assert!(
-        s.starts_with("C:\\Local") && s.contains("mcmods-tui") && s.contains("icons"),
+        s.starts_with("C:\\Local") && s.contains("mcsrv-tui") && s.contains("icons"),
         "{s}"
     );
 }

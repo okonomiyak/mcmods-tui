@@ -118,9 +118,9 @@ fn pane_takes_roughly_forty_percent_on_the_right() {
 
 #[test]
 fn late_check_and_icon_results_for_a_deleted_mod_are_harmless() {
-    use mcmods_tui::api::{CheckMsg, Source, UpdateStatus};
-    use mcmods_tui::event::AppEvent;
-    use mcmods_tui::icon::{IconOutcome, IconSlot};
+    use mcsrv_tui::api::{CheckMsg, Source, UpdateStatus};
+    use mcsrv_tui::event::AppEvent;
+    use mcsrv_tui::icon::{IconOutcome, IconSlot};
     let root = tempfile::tempdir().unwrap();
     let mods = root.path().join("mods");
     std::fs::create_dir(&mods).unwrap();
@@ -157,7 +157,7 @@ fn late_check_and_icon_results_for_a_deleted_mod_are_harmless() {
     }
     // the next row gets its own icon request after the delete
     render(&mut app, 120, 30);
-    if let Some(mcmods_tui::app::Effect::LoadIcon(r)) = app.icon_request() {
+    if let Some(mcsrv_tui::app::Effect::LoadIcon(r)) = app.icon_request() {
         assert_eq!(r.sha1, app.current_entry().unwrap().sha1);
         assert_ne!(r.sha1, gone);
     }

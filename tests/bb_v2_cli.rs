@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::process::{Command, Output, Stdio};
 
 fn run(args: &[&str]) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_mcmods-tui"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_mcsrv-tui"));
     c.args(args)
         .stdin(Stdio::null())
         .env_remove("CURSEFORGE_API_KEY");

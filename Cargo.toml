@@ -1,10 +1,10 @@
 [package]
-name = "mcmods-tui"
+name = "mcsrv-tui"
 version = "0.1.0"
 edition = "2024"
-description = "Minecraft サーバーの mods フォルダを管理する vim 風 TUI"
+description = "Minecraft サーバーディレクトリを管理する vim 風 TUI"
 license = "MIT"
-repository = "https://github.com/okonomiyak/mcmods-tui"
+repository = "https://github.com/okonomiyak/mcsrv-tui"
 
 [dependencies]
 anyhow = "1.0.105"

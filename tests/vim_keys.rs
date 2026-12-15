@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mcmods_tui::app::{App, Mode, Options};
+use mcsrv_tui::app::{App, Mode, Options};
 
 #[test]
 fn j_k_move_and_clamp() {
@@ -181,14 +181,14 @@ fn colon_unknown_and_reload() {
         let eff = keys(&mut app, cmd);
         assert!(
             eff.iter()
-                .any(|e| matches!(e, mcmods_tui::app::Effect::Reload)),
+                .any(|e| matches!(e, mcsrv_tui::app::Effect::Reload)),
             "{cmd} must request reload"
         );
     }
     let eff = keys(&mut app, "r");
     assert!(
         eff.iter()
-            .any(|e| matches!(e, mcmods_tui::app::Effect::Reload))
+            .any(|e| matches!(e, mcsrv_tui::app::Effect::Reload))
     );
 }
 

@@ -5,11 +5,11 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{CheckConfig, CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus};
-use mcmods_tui::app::{App, Effect};
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::mods::testutil::fabric_jar;
-use mcmods_tui::update::{UpdateMsg, run_updates};
+use mcsrv_tui::api::{CheckConfig, CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus};
+use mcsrv_tui::app::{App, Effect};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::mods::testutil::fabric_jar;
+use mcsrv_tui::update::{UpdateMsg, run_updates};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -453,7 +453,7 @@ async fn repeated_same_filename_updates_in_the_same_second_lose_nothing() {
     #[allow(clippy::needless_range_loop)]
     for i in 1..4 {
         env.serve("/dl/foo.jar", &v[i]);
-        app.set_entries(mcmods_tui::mods::scan_dir(&env.mods).unwrap());
+        app.set_entries(mcsrv_tui::mods::scan_dir(&env.mods).unwrap());
         mr_available(
             &mut app,
             "foo",
@@ -1020,7 +1020,7 @@ async fn installed_required_dependency_is_not_warned() {
         generation,
         msg: CheckMsg::Project {
             sha1: lib_sha,
-            info: mcmods_tui::api::ProjectInfo {
+            info: mcsrv_tui::api::ProjectInfo {
                 id: "projLib".into(),
                 slug: "lib".into(),
                 title: "Lib".into(),
@@ -1272,7 +1272,7 @@ async fn client_only_and_status_survive_toggle_and_filter_views() {
         generation,
         msg: CheckMsg::Project {
             sha1: s,
-            info: mcmods_tui::api::ProjectInfo {
+            info: mcsrv_tui::api::ProjectInfo {
                 id: "P".into(),
                 slug: "foo".into(),
                 title: "Foo".into(),

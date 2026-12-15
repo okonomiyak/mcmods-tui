@@ -5,9 +5,9 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{CheckMsg, Source, UpdateStatus};
-use mcmods_tui::app::App;
-use mcmods_tui::event::AppEvent;
+use mcsrv_tui::api::{CheckMsg, Source, UpdateStatus};
+use mcsrv_tui::app::App;
+use mcsrv_tui::event::AppEvent;
 use serde_json::Value;
 
 const FIELDS: [&str; 11] = [

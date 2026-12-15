@@ -6,11 +6,11 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{CheckMsg, ProjectInfo, Source, UpdateStatus};
-use mcmods_tui::app::{App, Effect};
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::icon::{IconOutcome, IconRequest, IconSlot, load_icon};
-use mcmods_tui::mods::Loader;
+use mcsrv_tui::api::{CheckMsg, ProjectInfo, Source, UpdateStatus};
+use mcsrv_tui::app::{App, Effect};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::icon::{IconOutcome, IconRequest, IconSlot, load_icon};
+use mcsrv_tui::mods::Loader;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
@@ -61,7 +61,7 @@ fn world(icon: Option<&[u8]>) -> W {
     }
     std::fs::write(
         mods.join("weird-file-1.jar"),
-        mcmods_tui::mods::testutil::build_jar_bytes(&files),
+        mcsrv_tui::mods::testutil::build_jar_bytes(&files),
     )
     .unwrap();
     Fab {
@@ -247,7 +247,7 @@ fn loader_shown_for_each_loader_label() {
 
 fn red_cells(w: &mut App, width: u16, height: u16) -> usize {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-    term.draw(|f| mcmods_tui::ui::draw(f, w)).unwrap();
+    term.draw(|f| mcsrv_tui::ui::draw(f, w)).unwrap();
     let buf = term.backend().buffer().clone();
     let mut n = 0;
     for y in 0..buf.area.height {

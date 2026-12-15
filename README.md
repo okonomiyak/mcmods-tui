@@ -1,4 +1,4 @@
-# mcmods-tui
+# mcsrv-tui
 
 Minecraft サーバーの `mods` フォルダを管理する、vim 風キーバインドの TUI です (Rust + ratatui)。
 
@@ -13,7 +13,7 @@ Minecraft サーバーの `mods` フォルダを管理する、vim 風キーバ�
 
 ```sh
 cargo build --release
-./target/release/mcmods-tui [DIR] [--mc-version X] [--loader fabric|quilt|forge|neoforge] [--offline] [--image-protocol auto|halfblocks|sixel|kitty|iterm2|none]
+./target/release/mcsrv-tui [DIR] [--mc-version X] [--loader fabric|quilt|forge|neoforge] [--offline] [--image-protocol auto|halfblocks|sixel|kitty|iterm2|none]
 ```
 
 | オプション | 説明 |
@@ -39,7 +39,7 @@ Modrinth で見つからなかった jar は CurseForge で照合します。環
 API キーを設定してください。未設定の場合、それらは「CFキー未設定」と表示されます。
 
 ```sh
-CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcmods-tui ~/server/mods
+CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server/mods
 ```
 
 ## 更新の適用とバックアップ
@@ -140,8 +140,8 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcmods-tui ~/server/mods
 
 アイコンは、まず jar 内 (`fabric.mod.json` / `quilt.mod.json` の `icon`、`mods.toml` / `mcmod.info` の `logoFile`)
 から読み、無ければ Modrinth の `icon_url` または CurseForge の `logo.thumbnailUrl` から取得します。
-取得した画像は `$XDG_CACHE_HOME/mcmods-tui/icons/` (無ければ `~/.cache/mcmods-tui/icons/`、Windows は
-`%LOCALAPPDATA%\mcmods-tui\icons\`) にキャッシュされます。読み込みは選択行のみ、バックグラウンドで行います。
+取得した画像は `$XDG_CACHE_HOME/mcsrv-tui/icons/` (無ければ `~/.cache/mcsrv-tui/icons/`、Windows は
+`%LOCALAPPDATA%\mcsrv-tui\icons\`) にキャッシュされます。読み込みは選択行のみ、バックグラウンドで行います。
 PNG / JPEG / WebP / GIF に対応し、SVG や読み込めないものは頭文字入りの枠を表示します。
 
 - tmux 内で sixel / kitty を使うには `set -g allow-passthrough on` が必要です。

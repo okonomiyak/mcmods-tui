@@ -5,13 +5,13 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{CheckConfig, CheckItem, CheckMsg, run_check};
-use mcmods_tui::app::{App, Effect};
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::icon::{IconRequest, IconSlot, cache_file_name, decode, load_icon, read_jar_icon};
-use mcmods_tui::mods::Loader;
-use mcmods_tui::mods::metadata::parse_jar;
-use mcmods_tui::mods::testutil::{build_jar, build_jar_bytes};
+use mcsrv_tui::api::{CheckConfig, CheckItem, CheckMsg, run_check};
+use mcsrv_tui::app::{App, Effect};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::icon::{IconRequest, IconSlot, cache_file_name, decode, load_icon, read_jar_icon};
+use mcsrv_tui::mods::Loader;
+use mcsrv_tui::mods::metadata::parse_jar;
+use mcsrv_tui::mods::testutil::{build_jar, build_jar_bytes};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +27,7 @@ fn png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
 fn render_text(app: &mut App, w: u16, h: u16) -> String {
     use ratatui::{Terminal, backend::TestBackend};
     let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-    term.draw(|f| mcmods_tui::ui::draw(f, app)).unwrap();
+    term.draw(|f| mcsrv_tui::ui::draw(f, app)).unwrap();
     let buf = term.backend().buffer().clone();
     let mut s = String::new();
     for y in 0..h {
@@ -237,7 +237,7 @@ async fn remote_fetch_is_cached_on_disk() {
     assert!(a.image.is_some());
     assert_eq!(srv.all().len(), 1);
     let r = &srv.all()[0];
-    assert!(r.headers["user-agent"].starts_with("okonomiyak/mcmods-tui/"));
+    assert!(r.headers["user-agent"].starts_with("okonomiyak/mcsrv-tui/"));
     assert!(!r.headers.contains_key("x-api-key"));
     let cached = cache.join(cache_file_name(&url));
     assert_eq!(std::fs::read(&cached).unwrap(), body);
@@ -309,7 +309,7 @@ fn request_only_for_cursor_row_and_only_once() {
     assert_eq!(r2.sha1, app.entries[1].sha1);
     assert_eq!(app.icon_inflight.as_deref(), Some(r2.sha1.as_str()));
     // result of the stale request arrives: cached, but the in-flight slot is untouched
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r.sha1.clone(),
         image: None,
         failed_url: None,
@@ -317,7 +317,7 @@ fn request_only_for_cursor_row_and_only_once() {
     assert_eq!(app.icon_inflight.as_deref(), Some(r2.sha1.as_str()));
     assert!(app.icons.contains(&r.sha1));
     // answer for the current row: no further requests, no retry loop even though Missing
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r2.sha1.clone(),
         image: None,
         failed_url: None,
@@ -350,7 +350,7 @@ fn failed_urls_are_not_requested_again_in_the_session() {
     app.entries[0].icon_url = Some("https://cdn.example/a.png".into());
     let r = load_effect(app.icon_request());
     assert_eq!(r.icon_url.as_deref(), Some("https://cdn.example/a.png"));
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r.sha1.clone(),
         image: None,
         failed_url: Some("https://cdn.example/a.png".into()),
@@ -365,7 +365,7 @@ fn failed_urls_are_not_requested_again_in_the_session() {
 fn remote_message_sets_urls_and_lets_a_missing_icon_retry() {
     let (_d, mut app) = pane_app(1);
     let r = load_effect(app.icon_request());
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r.sha1.clone(),
         image: None,
         failed_url: None,
@@ -452,7 +452,7 @@ fn placeholder_shows_first_letter_when_there_is_no_icon() {
     assert!(out.contains('Z'), "{out}");
     // the same for an SVG-only mod (decode fails -> Missing)
     let r = load_effect(app.icon_request());
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r.sha1,
         image: None,
         failed_url: None,
@@ -466,7 +466,7 @@ fn image_pane_renders_with_halfblocks_and_survives_tiny_terminals() {
     let (_d, mut app) = pane_app(3);
     let r = load_effect(app.icon_request());
     let img = decode(&png(100, 100, [250, 10, 10])).unwrap();
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r.sha1,
         image: Some(Arc::new(img)),
         failed_url: None,
@@ -474,7 +474,7 @@ fn image_pane_renders_with_halfblocks_and_survives_tiny_terminals() {
     {
         use ratatui::{Terminal, backend::TestBackend, style::Color};
         let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
-        term.draw(|f| mcmods_tui::ui::draw(f, &mut app)).unwrap();
+        term.draw(|f| mcsrv_tui::ui::draw(f, &mut app)).unwrap();
         let buf = term.backend().buffer().clone();
         // halfblocks (primitive encoder) paints the image with fg/bg colours
         let painted = buf
@@ -518,11 +518,11 @@ fn pane_shows_details_and_page_urls() {
     let mut app = app_for(d.path());
     app.pane = true;
     app.picker = None; // text only
-    app.entries[0].update = mcmods_tui::api::UpdateStatus::Available {
-        source: mcmods_tui::api::Source::Modrinth,
+    app.entries[0].update = mcsrv_tui::api::UpdateStatus::Available {
+        source: mcsrv_tui::api::Source::Modrinth,
         latest: "9.9".into(),
     };
-    app.entries[0].project = Some(mcmods_tui::api::ProjectInfo {
+    app.entries[0].project = Some(mcsrv_tui::api::ProjectInfo {
         id: "P".into(),
         slug: "detail-mod".into(),
         title: "Detail".into(),
@@ -554,7 +554,7 @@ fn test_helpers_do_not_touch_the_terminal_for_protocol_detection() {
         d.path().into(),
         None,
         None,
-        mcmods_tui::app::Options::default(),
+        mcsrv_tui::app::Options::default(),
     );
     let p = app.picker.as_ref().unwrap();
     assert_eq!(
@@ -562,14 +562,14 @@ fn test_helpers_do_not_touch_the_terminal_for_protocol_detection() {
         ratatui_image::picker::ProtocolType::Halfblocks
     );
     use clap::ValueEnum;
-    assert!(mcmods_tui::icon::detect_picker(mcmods_tui::icon::ImageProtocol::None).is_none());
+    assert!(mcsrv_tui::icon::detect_picker(mcsrv_tui::icon::ImageProtocol::None).is_none());
     assert_eq!(
-        mcmods_tui::icon::detect_picker(mcmods_tui::icon::ImageProtocol::Halfblocks)
+        mcsrv_tui::icon::detect_picker(mcsrv_tui::icon::ImageProtocol::Halfblocks)
             .unwrap()
             .protocol_type(),
         ratatui_image::picker::ProtocolType::Halfblocks
     );
-    let names: Vec<_> = mcmods_tui::icon::ImageProtocol::value_variants()
+    let names: Vec<_> = mcsrv_tui::icon::ImageProtocol::value_variants()
         .iter()
         .map(|v| v.to_possible_value().unwrap().get_name().to_string())
         .collect();
@@ -659,7 +659,7 @@ async fn pipeline_emits_remote_icon_and_page_urls() {
 #[test]
 fn binary_rejects_unknown_image_protocol_and_accepts_none() {
     let d = tempfile::tempdir().unwrap();
-    let bin = env!("CARGO_BIN_EXE_mcmods-tui");
+    let bin = env!("CARGO_BIN_EXE_mcsrv-tui");
     let bad = std::process::Command::new(bin)
         .arg(d.path())
         .args(["--image-protocol", "bogus", "--export", "md", "--offline"])
@@ -686,13 +686,13 @@ fn small_icon_is_upscaled_to_fill_the_icon_area() {
     let (_d, mut app) = pane_app(3);
     let r = load_effect(app.icon_request());
     let img = decode(&png(16, 16, [250, 10, 10])).unwrap();
-    app.handle_event(AppEvent::Icon(mcmods_tui::icon::IconOutcome {
+    app.handle_event(AppEvent::Icon(mcsrv_tui::icon::IconOutcome {
         sha1: r.sha1,
         image: Some(Arc::new(img)),
         failed_url: None,
     }));
     let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
-    term.draw(|f| mcmods_tui::ui::draw(f, &mut app)).unwrap();
+    term.draw(|f| mcsrv_tui::ui::draw(f, &mut app)).unwrap();
     let buf = term.backend().buffer().clone();
     let red = Color::Rgb(250, 10, 10);
     let (mut minx, mut maxx, mut miny, mut maxy) = (u16::MAX, 0, u16::MAX, 0);

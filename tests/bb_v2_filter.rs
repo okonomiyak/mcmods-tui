@@ -5,10 +5,10 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{CheckMsg, Source, UpdateStatus};
-use mcmods_tui::app::App;
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::view::{Filter, SortKey};
+use mcsrv_tui::api::{CheckMsg, Source, UpdateStatus};
+use mcsrv_tui::app::App;
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::view::{Filter, SortKey};
 
 fn status(app: &mut App, name: &str, st: UpdateStatus) {
     let sha = entry(app, name).sha1.clone();

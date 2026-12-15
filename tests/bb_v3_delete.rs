@@ -5,7 +5,7 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::app::App;
+use mcsrv_tui::app::App;
 use std::path::{Path, PathBuf};
 
 struct Ws {
@@ -646,10 +646,10 @@ fn same_named_files_in_successive_operations_never_clobber_each_other() {
     keys(&mut app, "dd");
     keys(&mut app, "y");
     // a new file with the same name but different content shows up, then is deleted too
-    let second = mcmods_tui::mods::testutil::fabric_jar("a1", "a1", "9.9");
+    let second = mcsrv_tui::mods::testutil::fabric_jar("a1", "a1", "9.9");
     std::fs::write(ws.mods.join("a1.jar"), &second).unwrap();
     keys(&mut app, ":e<CR>");
-    app.set_entries(mcmods_tui::mods::scan_dir(&ws.mods).unwrap());
+    app.set_entries(mcsrv_tui::mods::scan_dir(&ws.mods).unwrap());
     keys(&mut app, "dd");
     keys(&mut app, "y");
     assert_eq!(ws.count_content(&first), 1, "first backup clobbered");
@@ -693,8 +693,8 @@ fn delete_is_refused_while_an_update_is_running() {
 
 #[test]
 fn delete_is_refused_during_a_real_update_start() {
-    use mcmods_tui::api::{CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus};
-    use mcmods_tui::event::AppEvent;
+    use mcsrv_tui::api::{CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus};
+    use mcsrv_tui::event::AppEvent;
     let ws = Ws::new();
     fab(&ws.mods, "foo.jar", "foo", &[]);
     fab(&ws.mods, "zzz.jar", "zzz", &[]);

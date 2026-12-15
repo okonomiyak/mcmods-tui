@@ -6,11 +6,11 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::api::{CheckConfig, CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus};
-use mcmods_tui::app::{App, Effect};
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::mods::testutil::fabric_jar;
-use mcmods_tui::update::run_updates;
+use mcsrv_tui::api::{CheckConfig, CheckMsg, DownloadFile, Source, UpdateInfo, UpdateStatus};
+use mcsrv_tui::app::{App, Effect};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::mods::testutil::fabric_jar;
+use mcsrv_tui::update::run_updates;
 use sha1::{Digest, Sha1};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

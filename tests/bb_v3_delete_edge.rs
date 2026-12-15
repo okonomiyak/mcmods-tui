@@ -5,9 +5,9 @@ mod common;
 
 use bb::*;
 use common::*;
-use mcmods_tui::app::{App, Effect};
-use mcmods_tui::event::AppEvent;
-use mcmods_tui::mods::scan_dir;
+use mcsrv_tui::app::{App, Effect};
+use mcsrv_tui::event::AppEvent;
+use mcsrv_tui::mods::scan_dir;
 use std::path::PathBuf;
 
 struct Ws {
@@ -282,7 +282,7 @@ fn zip_bomb_like_icon_entry_is_rejected_without_hanging() {
     let big = vec![0u8; 200 * 1024 * 1024];
     let j = serde_json::json!({"schemaVersion":1,"id":"m","name":"M","version":"1","icon":"i.png"})
         .to_string();
-    let jar = mcmods_tui::mods::testutil::build_jar_bytes(&[
+    let jar = mcsrv_tui::mods::testutil::build_jar_bytes(&[
         ("fabric.mod.json", j.as_bytes()),
         ("i.png", &big),
     ]);
@@ -290,7 +290,7 @@ fn zip_bomb_like_icon_entry_is_rejected_without_hanging() {
     let p = d.path().join("m.jar");
     std::fs::write(&p, jar).unwrap();
     let t = std::time::Instant::now();
-    let r = mcmods_tui::icon::read_jar_icon(&p, "i.png");
+    let r = mcsrv_tui::icon::read_jar_icon(&p, "i.png");
     assert!(t.elapsed().as_secs() < 20);
     if let Some(b) = r {
         assert!(

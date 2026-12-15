@@ -1,9 +1,9 @@
 mod common;
 use common::*;
-use mcmods_tui::api::{CheckConfig, Source, UpdateStatus};
-use mcmods_tui::export::{ExportFormat, expand_tilde_with, render, run_cli};
-use mcmods_tui::mods::Loader;
-use mcmods_tui::mods::testutil::build_jar;
+use mcsrv_tui::api::{CheckConfig, Source, UpdateStatus};
+use mcsrv_tui::export::{ExportFormat, expand_tilde_with, render, run_cli};
+use mcsrv_tui::mods::Loader;
+use mcsrv_tui::mods::testutil::build_jar;
 use serde_json::{Value, json};
 
 fn fab(id: &str, name: &str, deps: &[&str]) -> Vec<u8> {
@@ -15,7 +15,7 @@ fn fab(id: &str, name: &str, deps: &[&str]) -> Vec<u8> {
     )])
 }
 
-fn setup() -> (tempfile::TempDir, mcmods_tui::app::App) {
+fn setup() -> (tempfile::TempDir, mcsrv_tui::app::App) {
     let d = tempfile::tempdir().unwrap();
     write_jar(d.path(), "plain.jar", &fab("plain", "Plain", &[]));
     write_jar(
@@ -179,7 +179,7 @@ async fn cli_export_runs_update_check_against_mock() {
     let d = tempfile::tempdir().unwrap();
     let jar = fab("a", "A", &[]);
     write_jar(d.path(), "a.jar", &jar);
-    let sha = mcmods_tui::mods::hash::sha1_hex(&jar);
+    let sha = mcsrv_tui::mods::hash::sha1_hex(&jar);
     let sha2 = sha.clone();
     let mr = spawn_mock(move |r: &Recorded| {
         let v = |id: &str, n: &str, date: &str| {
@@ -282,7 +282,7 @@ async fn cli_export_offline_makes_no_requests_and_errors_on_bad_dir() {
 fn binary_export_flag_works_without_tui() {
     let d = tempfile::tempdir().unwrap();
     write_jar(d.path(), "a.jar", &fab("a", "A", &[]));
-    let bin = env!("CARGO_BIN_EXE_mcmods-tui");
+    let bin = env!("CARGO_BIN_EXE_mcsrv-tui");
     let out = std::process::Command::new(bin)
         .arg(d.path())
         .args(["--export", "json", "--offline"])

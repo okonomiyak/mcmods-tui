@@ -70,10 +70,10 @@ pub fn cache_dir_with(
 ) -> Option<PathBuf> {
     let non_empty = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(PathBuf::from);
     if windows {
-        return non_empty(local_app_data).map(|p| p.join("mcmods-tui").join("icons"));
+        return non_empty(local_app_data).map(|p| p.join("mcsrv-tui").join("icons"));
     }
     let base = non_empty(xdg_cache_home).or_else(|| non_empty(home).map(|h| h.join(".cache")))?;
-    Some(base.join("mcmods-tui").join("icons"))
+    Some(base.join("mcsrv-tui").join("icons"))
 }
 
 pub fn cache_dir() -> Option<PathBuf> {
@@ -305,20 +305,20 @@ mod tests {
     fn cache_dir_rules() {
         assert_eq!(
             cache_dir_with(false, Some("/x/cache"), Some("/home/u"), None),
-            Some(PathBuf::from("/x/cache/mcmods-tui/icons"))
+            Some(PathBuf::from("/x/cache/mcsrv-tui/icons"))
         );
         assert_eq!(
             cache_dir_with(false, None, Some("/home/u"), None),
-            Some(PathBuf::from("/home/u/.cache/mcmods-tui/icons"))
+            Some(PathBuf::from("/home/u/.cache/mcsrv-tui/icons"))
         );
         assert_eq!(
             cache_dir_with(false, Some(""), Some("/home/u"), None),
-            Some(PathBuf::from("/home/u/.cache/mcmods-tui/icons"))
+            Some(PathBuf::from("/home/u/.cache/mcsrv-tui/icons"))
         );
         assert_eq!(cache_dir_with(false, None, None, None), None);
         assert_eq!(
             cache_dir_with(true, Some("/ignored"), Some("/ignored"), Some("C:\\L")),
-            Some(PathBuf::from("C:\\L").join("mcmods-tui").join("icons"))
+            Some(PathBuf::from("C:\\L").join("mcsrv-tui").join("icons"))
         );
         assert_eq!(cache_dir_with(true, None, None, None), None);
     }
