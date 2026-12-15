@@ -40,6 +40,8 @@ pub struct Shared {
     pub queue: Vec<Cmd>,
     pub sender_ok: bool,
     pub tabs: Vec<&'static str>,
+    /// `mcsrv.set_option` の値。
+    pub options: std::collections::HashMap<String, String>,
 }
 
 impl Shared {
@@ -52,6 +54,7 @@ impl Shared {
             queue: Vec::new(),
             sender_ok: false,
             tabs: Vec::new(),
+            options: Default::default(),
         }
     }
 }
@@ -228,6 +231,20 @@ impl LuaHost {
                     Ok(v) if v.len() == 1 => s.borrow_mut().km.set_leader(v[0]),
                     Ok(_) => record(lua, &s, crate::t!("lua.err.leader")),
                     Err(e) => record(lua, &s, e),
+                }
+                Ok(())
+            })?,
+        )?;
+
+        // mcsrv.set_option("mclogs_api", "https://api.example.org")
+        let s = shared.clone();
+        api.set(
+            "set_option",
+            lua.create_function(move |lua, (name, value): (String, String)| {
+                if name == "mclogs_api" {
+                    s.borrow_mut().options.insert(name, value);
+                } else {
+                    record(lua, &s, crate::t!("lua.err.option", name = name));
                 }
                 Ok(())
             })?,

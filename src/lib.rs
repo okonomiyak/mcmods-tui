@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod icon;
 pub mod keymap;
 pub mod lua;
+pub mod mclogs;
 pub mod mods;
 pub mod server;
 pub mod shell;

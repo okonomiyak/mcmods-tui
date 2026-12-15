@@ -349,6 +349,11 @@ impl Pane for LogsTab {
         self.picker.is_some()
     }
 
+    fn upload_source(&self) -> Option<(String, Vec<String>)> {
+        let name = self.source.as_ref()?.name.clone();
+        Some((name, self.lines.iter().map(|l| l.text.clone()).collect()))
+    }
+
     fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out) {
         if self.picker.is_some() {
             self.picker_key(key, out);

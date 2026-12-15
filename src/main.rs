@@ -121,6 +121,7 @@ async fn main() -> Result<()> {
     );
 
     shell.lang_global = true;
+    shell.history_path = mcsrv_tui::mclogs::system_state_path();
     match &cli.config {
         Some(p) => shell.load_config(Some(p.clone()), true),
         None => shell.load_config(mcsrv_tui::lua::system_config_path(), false),
@@ -200,6 +201,12 @@ async fn run(
             for e in shell.handle_event(ev) {
                 if let ShellEffect::RunEditor { path } = e {
                     run_editor_suspended(terminal, &gate, &path, &tx);
+                } else if let ShellEffect::Clipboard(text) = e {
+                    // OSC 52 (対応していない端末では無視される)
+                    use std::io::Write;
+                    let b = terminal.backend_mut();
+                    let _ = b.write_all(mcsrv_tui::mclogs::osc52(&text).as_bytes());
+                    let _ = b.flush();
                 } else {
                     tasks.run(e, shell, &cfg, &tx);
                 }
@@ -258,6 +265,23 @@ async fn run(
         let _ = t.await;
     }
     Ok(())
+}
+
+/// ブラウザで URL を開く (できる範囲で。失敗は無視する)。
+fn open_url(url: &str) {
+    let (prog, args): (&str, Vec<&str>) = if cfg!(target_os = "macos") {
+        ("open", vec![url])
+    } else if cfg!(windows) {
+        ("cmd", vec!["/C", "start", "", url])
+    } else {
+        ("xdg-open", vec![url])
+    };
+    let _ = std::process::Command::new(prog)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 /// 端末を元に戻して外部エディタを実行し、終わったら画面を作り直す。
@@ -479,6 +503,29 @@ impl Tasks {
                     });
                 });
             }
+            ShellEffect::Upload { base, body, file } => {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let result = mcsrv_tui::mclogs::upload(&base, body).await;
+                    let _ = tx.send(AppEvent::Mclogs(mcsrv_tui::mclogs::MclogsMsg::Uploaded {
+                        file,
+                        result,
+                    }));
+                });
+            }
+            ShellEffect::DeleteUpload { base, id, token } => {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let result = mcsrv_tui::mclogs::delete(&base, &id, &token).await;
+                    let _ = tx.send(AppEvent::Mclogs(mcsrv_tui::mclogs::MclogsMsg::Deleted {
+                        id,
+                        result,
+                    }));
+                });
+            }
+            ShellEffect::OpenUrl(url) => open_url(&url),
+            // 端末への書き込みが必要なので run() 側で処理する
+            ShellEffect::Clipboard(_) => {}
             // 端末の退避が必要なので run() 側で処理する
             ShellEffect::RunEditor { .. } => {}
             // サーバー関連は ProcManager が処理済み

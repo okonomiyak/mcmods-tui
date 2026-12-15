@@ -21,6 +21,16 @@ pub struct Popup {
     pub title: String,
     pub lines: Vec<String>,
     pub scroll: usize,
+    pub kind: PopupKind,
+    /// アップロード履歴の選択位置。
+    pub cursor: usize,
+    pub pending_d: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupKind {
+    Text,
+    Uploads,
 }
 
 const MODS_NOTES: usize = 12;
@@ -85,7 +95,17 @@ impl Shell {
         if self.quit_confirm {
             return self.quit_confirm_key(key);
         }
+        if self.upload_confirm.is_some() || self.delete_confirm.is_some() {
+            return self.mclogs_confirm_key(key);
+        }
         if self.popup.is_some() {
+            if self
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.kind == PopupKind::Uploads)
+            {
+                return self.uploads_popup_key(key);
+            }
             self.popup_key(key);
             return Vec::new();
         }
@@ -125,6 +145,10 @@ impl Shell {
     pub fn run_action(&mut self, name: &str, count: Option<usize>) -> Vec<ShellEffect> {
         let mut fx = Vec::new();
         if action_def(name).is_none() {
+            return fx;
+        }
+        if name == "logs.upload" {
+            self.request_upload();
             return fx;
         }
         if let Some(n) = count {
@@ -349,6 +373,9 @@ impl Shell {
             title: crate::t!("popup.keymaps", tab = id.label()),
             lines,
             scroll: 0,
+            kind: PopupKind::Text,
+            cursor: 0,
+            pending_d: false,
         });
     }
 
@@ -375,6 +402,9 @@ impl Shell {
             title: crate::t!("popup.messages"),
             lines,
             scroll,
+            kind: PopupKind::Text,
+            cursor: 0,
+            pending_d: false,
         });
     }
 }

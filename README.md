@@ -149,6 +149,7 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `/` `?` `n` `N` | 検索 (大文字小文字を区別せず、一致箇所をハイライト) |
 | `zh` / `zl` (`←` `→`) | 横スクロール (長い行は折り返さず、横スクロールで読みます。`0` で戻す)。`:set wrap` は未対応です |
 | `r` / `:e` | 読み直し |
+| `U` / `:upload` | 表示中のログを mclo.gs にアップロード (確認あり。[詳細](#mclogs-へのアップロード)) |
 
 ## プラグインタブ
 
@@ -286,6 +287,42 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 - `e` はエディタの間だけ TUI を閉じ (入力の読み取りも止めます)、終了後に画面を作り直してファイルを読み直します。
   エディタは空白区切りの引数つき (`code -w` など) でも指定できます。起動に失敗したときはエラーを表示します。
   サーバー起動中 (推定) の場合は終了後に `サーバー起動中: 再起動するまで反映されないことがあります` と表示します。
+
+## mclogs へのアップロード
+
+ログを [mclo.gs](https://mclo.gs/) にアップロードして、URL で共有できます。
+
+- ログタブで `U` (または `:upload`): いま表示しているファイル (`latest.log`、古い `.log` / `.log.gz` は展開して、クラッシュレポートも) を送ります。
+- サーバータブで `:upload`: コンソールの内容を (ANSI の色を除いて) 送ります。
+- 送る前に必ず確認が出ます。例: `latest.log (1,234行, 210 KB) を mclo.gs に公開アップロードします。URL を知っている人は誰でも閲覧できます (IP アドレス等は自動で伏せられます)。よろしいですか? (y/n)`
+- 10 MiB または 25,000 行を超えるときは、**最後の行**から入る分だけを送り、先頭に `[mcsrv-tui] truncated: showing last N of M lines` の 1 行を付けます (確認の文にも書かれます)。
+- 通信はバックグラウンドで行い (`アップロード中…`)、UI は止まりません。成功すると URL をメッセージ行に表示し、OSC 52 でクリップボードにコピーします (対応していない端末では何も起きません)。
+- 送るのはログ本文のほか、`source` (`mcsrv-tui`) と、サーバーの種類・MC バージョン・ローダーのバージョン・mcsrv-tui のバージョン (メタデータ) です。
+- 失敗 (通信エラー・HTTP エラー・レート制限) したときは、サーバーが返した `error` をメッセージ行に出します。履歴には残りません。
+
+### 履歴 (`:uploads`)
+
+アップロードした URL の一覧を新しい順に表示します (日時・ファイル・URL・期限。期限切れは暗く表示)。
+
+| キー | 動作 |
+| --- | --- |
+| `j` `k` `gg` `G` | 移動 |
+| `y` | URL をコピー (OSC 52) |
+| `o` | ブラウザで開く (`xdg-open` / `open` / `start`。できる範囲で) |
+| `dd` | mclo.gs からこのログを削除 (確認あり)。成功するか 404 (すでに無い) なら履歴からも消します |
+| `Esc` `q` | 閉じる |
+
+履歴は `$XDG_STATE_HOME/mcsrv-tui/uploads.json` (未設定なら `~/.local/state/mcsrv-tui/`、Windows は `%LOCALAPPDATA%\mcsrv-tui\`) に、
+`{id, url, raw, token, file, server_dir, created, expires}` の形で保存します (Unix ではパーミッション 0600)。
+`token` は削除のために必要で、作成時にしか返されません。画面やログには出しません。
+
+API の基準 URL は Lua で変えられます (セルフホスト用): `mcsrv.set_option("mclogs_api", "https://api.example.org")`。
+
+### 注意 (プライバシー)
+
+- アップロードしたログは **URL を知っている人なら誰でも読めます** (公開)。
+- mclo.gs は IP アドレス・アクセストークン・パスに含まれる OS のユーザー名を自動で伏せますが、**プレイヤー名は伏せられません**。
+- ログは 90 日で削除されます。早く消したいときは `:uploads` から `dd` で削除してください。
 
 ## MOD タブ
 
@@ -460,6 +497,7 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
 | `mcsrv.notify(msg [, "error"])` | メッセージ行に表示 (`:messages` にも残る) |
 | `mcsrv.action(name [, count])` | アクションを実行 |
 | `mcsrv.tab(name_or_index)` | タブを切り替える |
+| `mcsrv.set_option("mclogs_api", url)` | mclo.gs の API の基準 URL (既定 `https://api.mclo.gs`) |
 
 キーは Vim 風に書きます: `a` `G` `gg` `dd` `<C-d>` `<S-Tab>` `<Space>` `<CR>` `<Esc>` `<F1>` `<Up>` `<leader>` など。複数キーの割り当て (`gg` `<leader>x` `<C-w>h`) は、入力途中のキーが画面右下 (showcmd) に出ます。同じ文字列が割り当ての先頭にも途中にもなるとき (`g` と `gg`) は、次のキーが来た時点で決まります (タイムアウトはありません)。`Esc` で途中の入力を取り消せます。数字の前置 (`5j`, `3gt`) は共通で、アクションに渡されます。
 
@@ -528,6 +566,7 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
   logs.filter_cycle        f                      絞込を切り替え (ALL → WARN以上 → ERROR)
   logs.open                o                      ファイル選択
   logs.reload              r                      読み直す
+  logs.upload              U                      表示中のログを mclo.gs にアップロード (確認あり)
   scroll.left              zh                     横スクロール (左)
   scroll.right             zl                     横スクロール (右)
   scroll.left_cols         <Left>                 左へ 8 桁スクロール

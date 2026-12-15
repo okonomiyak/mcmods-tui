@@ -60,6 +60,8 @@ pub enum AppEvent {
     },
     /// サーバータブ (子プロセス・RCON・Java 確認・ログ追従)。
     Server(crate::tabs::server::ServerMsg),
+    /// mclo.gs へのアップロード・削除の結果。
+    Mclogs(crate::mclogs::MclogsMsg),
     /// コンフィグタブ (エディタの終了)。
     Config(crate::tabs::config::ConfigMsg),
     /// 定期的な tick (追従・起動状態の確認用)。

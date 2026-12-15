@@ -111,6 +111,22 @@ pub enum ShellEffect {
     TailPoll { generation: u64, state: FollowState },
     /// 外部エディタでファイルを開く (端末の退避・復帰は main が行う)。
     RunEditor { path: PathBuf },
+    /// mclo.gs へログをアップロードする (`body` は JSON)。
+    Upload {
+        base: String,
+        body: String,
+        file: String,
+    },
+    /// mclo.gs のログを削除する。
+    DeleteUpload {
+        base: String,
+        id: String,
+        token: String,
+    },
+    /// OSC 52 でクリップボードへ (端末への書き込みは main が行う)。
+    Clipboard(String),
+    /// ブラウザで URL を開く (できる範囲で)。
+    OpenUrl(String),
     /// ログの読み込み。
     LoadLog { generation: u64, source: LogSource },
     /// ログの追記確認。
@@ -201,6 +217,10 @@ pub trait Pane {
     /// `z` など Shell が扱わないプレフィックスの 2 文字目。
     fn on_prefixed(&mut self, _prefix: char, _key: KeyEvent, _count: Option<usize>) {}
     fn on_activate(&mut self, _out: &mut Out) {}
+    /// アップロードできる内容 (表示名, 行)。無ければ None。
+    fn upload_source(&self) -> Option<(String, Vec<String>)> {
+        None
+    }
     /// 未保存の変更があるか。
     fn dirty(&self) -> bool {
         false

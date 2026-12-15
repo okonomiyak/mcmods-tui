@@ -683,7 +683,9 @@ pub fn draw_popup(f: &mut Frame, area: Rect, title: &str, all: &[String], scroll
     let lines: Vec<Line> = all
         .iter()
         .map(|l| {
-            if l.starts_with(' ') || l.is_empty() {
+            if let Some(rest) = l.strip_prefix('\u{1}') {
+                Line::from(Span::styled(rest, Style::new().fg(Color::DarkGray)))
+            } else if l.starts_with(' ') || l.is_empty() {
                 Line::from(l.as_str())
             } else {
                 Line::from(Span::styled(

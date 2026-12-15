@@ -21,6 +21,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 thread_local! {
     /// The editor command used when a test presses `e` in the config tab.
+    pub static CLIPBOARD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     pub static EDITOR: std::cell::RefCell<String> = std::cell::RefCell::new("true".to_string());
 }
 
@@ -226,6 +228,45 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                     generation: op,
                     msg: mcsrv_tui::tabs::players::PlayersMsg::Lookup(res),
                 })
+            }
+            ShellEffect::Upload { base, body, file } => {
+                let result = std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(mcsrv_tui::mclogs::upload(&base, body))
+                })
+                .join()
+                .unwrap();
+                Some(AppEvent::Mclogs(mcsrv_tui::mclogs::MclogsMsg::Uploaded {
+                    file,
+                    result,
+                }))
+            }
+            ShellEffect::DeleteUpload { base, id, token } => {
+                let result = std::thread::spawn(move || {
+                    let r = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(mcsrv_tui::mclogs::delete(&base, &id, &token));
+                    (id, r)
+                })
+                .join()
+                .unwrap();
+                Some(AppEvent::Mclogs(mcsrv_tui::mclogs::MclogsMsg::Deleted {
+                    id: result.0,
+                    result: result.1,
+                }))
+            }
+            ShellEffect::Clipboard(t) => {
+                CLIPBOARD.with(|c| c.borrow_mut().push(t));
+                None
+            }
+            ShellEffect::OpenUrl(u) => {
+                OPENED.with(|c| c.borrow_mut().push(u));
+                None
             }
             ShellEffect::RunEditor { path } => {
                 let cmd = EDITOR.with(|c| c.borrow().clone());

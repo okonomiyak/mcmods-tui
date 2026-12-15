@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 mod keys;
 mod luacfg;
-pub use keys::{Popup, expand_template};
+mod mclogs_ui;
+pub use keys::{Popup, PopupKind, expand_template};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -118,6 +119,12 @@ pub struct Shell {
     pub lua_explicit: bool,
     /// 言語を他のスレッドの既定にもする (main だけが立てる)。
     pub lang_global: bool,
+    /// mclo.gs の API (Lua の `mclogs_api` で変えられる)。
+    pub mclogs_api: String,
+    /// アップロード履歴のファイル (None なら記録しない)。
+    pub history_path: Option<PathBuf>,
+    upload_confirm: Option<(String, String)>,
+    delete_confirm: Option<String>,
 }
 
 impl Shell {
@@ -188,6 +195,10 @@ impl Shell {
             lua_path: None,
             lua_explicit: false,
             lang_global: false,
+            mclogs_api: crate::mclogs::DEFAULT_API.to_string(),
+            history_path: None,
+            upload_confirm: None,
+            delete_confirm: None,
         }
     }
 
@@ -493,6 +504,14 @@ impl Shell {
                 self.source();
                 Some(Vec::new())
             }
+            "upload" => {
+                self.request_upload();
+                Some(Vec::new())
+            }
+            "uploads" => {
+                self.show_uploads(0);
+                Some(Vec::new())
+            }
             "keymaps" => {
                 self.show_keymaps();
                 Some(Vec::new())
@@ -542,6 +561,7 @@ impl Shell {
                 }
                 self.apply_out(out)
             }
+            AppEvent::Mclogs(msg) => self.on_mclogs(msg),
             AppEvent::Players { generation, msg } => {
                 let mut out = self.out();
                 self.players.apply(generation, msg, &mut out);
