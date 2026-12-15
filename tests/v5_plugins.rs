@@ -119,14 +119,18 @@ fn tab_registry_per_server_type() {
     let d = fake_server();
     assert_eq!(
         tabs(&server_shell(d.path())),
-        [Overview, Mods, Settings, Logs, Worlds, Players, Config]
+        [
+            Overview, Mods, Settings, Logs, Worlds, Players, Config, Server
+        ]
     );
     // Paper without a mods dir: plugins instead of mods
     let t = tempfile::tempdir().unwrap();
     write(t.path(), "paper-1.21.4-100.jar", "x");
     assert_eq!(
         tabs(&server_shell(t.path())),
-        [Overview, Plugins, Settings, Logs, Worlds, Players, Config]
+        [
+            Overview, Plugins, Settings, Logs, Worlds, Players, Config, Server
+        ]
     );
     // Paper with a plugins dir and a mods dir (hybrid)
     mkdir(t.path(), "mods");
@@ -134,7 +138,7 @@ fn tab_registry_per_server_type() {
     assert_eq!(
         tabs(&server_shell(t.path())),
         [
-            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config
+            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config, Server
         ]
     );
     // a modded server that also has a plugins dir (e.g. Mohist/Arclight style)
@@ -143,7 +147,7 @@ fn tab_registry_per_server_type() {
     assert_eq!(
         tabs(&server_shell(t.path())),
         [
-            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config
+            Overview, Mods, Plugins, Settings, Logs, Worlds, Players, Config, Server
         ]
     );
 }

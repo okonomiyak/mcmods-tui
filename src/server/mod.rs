@@ -1,10 +1,13 @@
 //! サーバーディレクトリの判定と、サーバー種別・バージョンの検出。
 
 pub mod config;
+pub mod launch;
 pub mod logs;
 pub mod overview;
 pub mod players;
+pub mod proc;
 pub mod props;
+pub mod rcon;
 pub mod worlds;
 
 use std::fs;
@@ -153,7 +156,7 @@ pub fn classify(dir: &Path) -> DirMode {
 }
 
 /// バージョン文字列を数値の並びとして比較する。
-fn version_key(v: &str) -> Vec<u64> {
+pub(crate) fn version_key(v: &str) -> Vec<u64> {
     v.split(|c: char| !c.is_ascii_digit())
         .filter(|s| !s.is_empty())
         .map(|s| s.parse().unwrap_or(0))

@@ -28,6 +28,55 @@ pub fn set_editor(cmd: &str) {
     EDITOR.with(|c| *c.borrow_mut() = cmd.to_string());
 }
 
+thread_local! {
+    static PROCS: std::cell::RefCell<mcsrv_tui::server::proc::ProcManager> =
+        std::cell::RefCell::new(Default::default());
+    static CHAN: (
+        mcsrv_tui::server::proc::Emit,
+        std::sync::mpsc::Receiver<mcsrv_tui::tabs::server::ServerMsg>,
+    ) = {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let emit: mcsrv_tui::server::proc::Emit = std::sync::Arc::new(move |m| {
+            let _ = tx.lock().unwrap().send(m);
+        });
+        (emit, rx)
+    };
+}
+
+/// The PID of the server child started from this test thread (if alive).
+pub fn child_pid() -> Option<u32> {
+    PROCS.with(|p| p.borrow().pid())
+}
+
+pub fn kill_child() {
+    PROCS.with(|p| p.borrow_mut().kill());
+}
+
+/// Handle server events (child output, exits, RCON replies) until `cond` holds or `ms` pass.
+/// Ticks the shell every ~100 ms like the 500 ms timer would.
+pub fn pump(sh: &mut Shell, ms: u64, cond: impl Fn(&Shell) -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    let mut last_tick = std::time::Instant::now();
+    loop {
+        if cond(sh) {
+            return true;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        let m = CHAN.with(|(_, rx)| rx.recv_timeout(std::time::Duration::from_millis(20)).ok());
+        if let Some(m) = m {
+            let eff = sh.handle_event(AppEvent::Server(m));
+            run_effects(sh, eff);
+        }
+        if last_tick.elapsed() > std::time::Duration::from_millis(100) {
+            last_tick = std::time::Instant::now();
+            tick(sh);
+        }
+    }
+}
+
 pub fn server_shell(dir: &Path) -> Shell {
     let mut sh = Shell::new(
         dir.to_path_buf(),
@@ -61,7 +110,19 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
     while let Some(e) = queue.pop() {
         guard += 1;
         assert!(guard < 1000, "effect loop");
+        let emit = CHAN.with(|(e, _)| e.clone());
+        let Some(e) = PROCS.with(|p| p.borrow_mut().run_effect(e, &emit)) else {
+            continue;
+        };
         let ev = match e {
+            ShellEffect::ServerStart { .. }
+            | ShellEffect::ServerWrite { .. }
+            | ShellEffect::ServerKill
+            | ShellEffect::RconSend { .. }
+            | ShellEffect::Send { .. }
+            | ShellEffect::JavaCheck { .. }
+            | ShellEffect::TailLoad { .. }
+            | ShellEffect::TailPoll { .. } => None,
             ShellEffect::Mods(Effect::Reload) => {
                 let result = scan_dir(&sh.mods.dir).map_err(|e| format!("{e:#}"));
                 Some(AppEvent::Scanned {

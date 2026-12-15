@@ -77,6 +77,12 @@ impl OverviewTab {
         }
     }
 
+    /// 起動状態の推定を捨てる (次の確認まで「確認中」)。
+    pub fn reset_status(&mut self) {
+        self.data.status = None;
+        self.status_inflight = false;
+    }
+
     pub fn running(&self) -> bool {
         self.data.status.is_some_and(|s| s.running())
     }
@@ -140,13 +146,34 @@ impl OverviewTab {
             }
         };
         let mut st_line = kv("起動状態", status);
-        if self.data.status.is_some_and(|s| s.running()) {
+        if let Some((pid, secs)) = ctx.server_ours {
+            st_line = kv(
+                "起動状態",
+                format!(
+                    "起動中 (このTUIから起動, PID {pid}, 稼働 {})",
+                    crate::tabs::server::fmt_hms(secs)
+                ),
+            );
+            st_line.spans[1] = Span::styled(
+                st_line.spans[1].content.to_string(),
+                Style::new().fg(Color::Green),
+            );
+        } else if self.data.status.is_some_and(|s| s.running()) {
             st_line.spans[1] = Span::styled(
                 st_line.spans[1].content.to_string(),
                 Style::new().fg(Color::Green),
             );
         }
         v.push(st_line);
+        if let Some(j) = &ctx.java_text {
+            v.push(kv("Java", j.clone()));
+        }
+        if let Some(w) = &ctx.java_warning {
+            v.push(Line::from(Span::styled(
+                format!("警告: {w}"),
+                Style::new().fg(Color::Red),
+            )));
+        }
 
         v.push(Line::from(""));
         v.push(head("EULA"));
