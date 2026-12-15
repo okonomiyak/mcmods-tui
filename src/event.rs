@@ -4,6 +4,7 @@ use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::CheckMsg;
+use crate::icon::IconOutcome;
 use crate::mods::ModEntry;
 use crate::update::UpdateMsg;
 
@@ -22,6 +23,8 @@ pub enum AppEvent {
         generation: u64,
         msg: CheckMsg,
     },
+    /// アイコンの取得結果。
+    Icon(IconOutcome),
     /// 更新適用の途中経過 (世代番号付き)。
     Update {
         generation: u64,

@@ -64,6 +64,8 @@ pub struct Project {
     pub server_side: String,
     #[serde(default)]
     pub client_side: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
 }
 
 impl Version {

@@ -22,6 +22,8 @@ pub struct JarMeta {
     pub depends: Vec<String>,
     /// クライアント専用と宣言されているか。
     pub client_only: bool,
+    /// jar 内のアイコンのパス (バイト列は必要になった時に読む)。
+    pub icon: Option<String>,
 }
 
 const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
@@ -124,6 +126,23 @@ fn parse_entries(zip: &mut Zip) -> (JarMeta, Vec<String>) {
     (JarMeta::default(), Vec::new())
 }
 
+/// アイコン指定 (文字列、またはサイズ → パスの表) から、最大サイズのパスを選ぶ。
+pub fn pick_icon(v: &Value) -> Option<String> {
+    let clean = |s: &str| {
+        let t = s.trim().trim_start_matches('/');
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    match v {
+        Value::String(s) => clean(s),
+        Value::Object(o) => o
+            .iter()
+            .filter_map(|(k, p)| Some((k.trim().parse::<u32>().unwrap_or(0), clean(p.as_str()?)?)))
+            .max_by_key(|(size, _)| *size)
+            .map(|(_, p)| p),
+        _ => None,
+    }
+}
+
 fn str_or_id(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => non_empty(Some(s)),
@@ -162,6 +181,7 @@ fn parse_fabric(text: &str) -> Option<(JarMeta, Vec<String>)> {
             provides,
             depends,
             client_only: v["environment"].as_str() == Some("client"),
+            icon: pick_icon(&v["icon"]),
         },
         nested,
     ))
@@ -203,6 +223,7 @@ fn parse_quilt(text: &str) -> Option<(JarMeta, Vec<String>)> {
             provides,
             depends,
             client_only: v["minecraft"]["environment"].as_str() == Some("client"),
+            icon: pick_icon(&ql["metadata"]["icon"]),
         },
         nested,
     ))
@@ -239,6 +260,9 @@ fn parse_mods_toml(text: &str, neoforge_file: bool) -> Option<JarMeta> {
         depends: toml_required_deps(&v, neoforge_file),
         mod_ids,
         client_only,
+        icon: str_of("logoFile")
+            .or_else(|| non_empty(v.get("logoFile").and_then(|x| x.as_str())))
+            .map(|p| p.trim_start_matches('/').to_string()),
     })
 }
 
@@ -305,6 +329,7 @@ fn parse_mcmod_info(text: &str) -> Option<JarMeta> {
         mod_ids,
         depends: Vec::new(),
         client_only: false,
+        icon: non_empty(first["logoFile"].as_str()).map(|p| p.trim_start_matches('/').to_string()),
     })
 }
 

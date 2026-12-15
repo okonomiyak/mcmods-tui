@@ -4,10 +4,13 @@ use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
 
 use crate::api::{CheckItem, CheckMsg, UpdateStatus};
 use crate::event::AppEvent;
 use crate::export::{ExportFormat, write_export};
+use crate::icon::{IconCache, IconOutcome, IconRequest, IconSlot, LRU_CAPACITY};
 use crate::mods::deps;
 use crate::mods::toggle::toggle_entry;
 use crate::mods::{Loader, ModEntry, load_entry, sort_entries};
@@ -24,6 +27,8 @@ pub enum Effect {
         generation: u64,
         items: Vec<CheckItem>,
     },
+    /// アイコンの取得を開始する (前の取得は中止してよい)。
+    LoadIcon(IconRequest),
     /// 更新の適用を開始する。
     StartUpdate {
         generation: u64,
@@ -85,6 +90,21 @@ pub struct App {
     pub confirm: Option<Confirm>,
     /// 更新を適用中か。
     pub updating: bool,
+    /// プレビューペインを開くか (端末が狭いと自動で隠れる)。
+    pub pane: bool,
+    /// 直近の描画での端末の幅。
+    pub term_width: u16,
+    /// 画像プロトコル。`None` ならアイコンを表示しない。
+    pub picker: Option<Picker>,
+    /// デコード済みアイコンの LRU。
+    pub icons: IconCache,
+    /// 取得中のアイコンの sha1。
+    pub icon_inflight: Option<String>,
+    icon_failed: std::collections::HashSet<String>,
+    /// アイコンのディスクキャッシュ先 (main が設定する)。
+    pub cache_dir: Option<PathBuf>,
+    /// 表示中アイコンのプロトコル状態 (sha1 付き)。
+    pub protocol: Option<(String, StatefulProtocol)>,
     update_batch: Vec<UpdateItem>,
     update_failures: Vec<String>,
     undo: Vec<UndoOp>,
@@ -201,6 +221,14 @@ impl App {
             sort: SortKey::Name,
             confirm: None,
             updating: false,
+            pane: false,
+            term_width: 0,
+            picker: Some(Picker::halfblocks()),
+            icons: IconCache::new(LRU_CAPACITY),
+            icon_inflight: None,
+            icon_failed: std::collections::HashSet::new(),
+            cache_dir: None,
+            protocol: None,
             update_batch: Vec::new(),
             update_failures: Vec::new(),
             undo: Vec::new(),
@@ -448,6 +476,10 @@ impl App {
                     }
                 }
             }
+            AppEvent::Icon(out) => {
+                self.apply_icon(out);
+                None
+            }
             AppEvent::Update { generation, msg } => {
                 if generation != self.generation {
                     return None;
@@ -497,6 +529,26 @@ impl App {
                 }
                 self.rebuild_view();
             }
+            CheckMsg::Remote {
+                sha1,
+                icon_url,
+                page_url,
+            } => {
+                for e in &mut self.entries {
+                    if e.sha1 == sha1 {
+                        if icon_url.is_some() {
+                            e.icon_url = icon_url.clone();
+                        }
+                        if page_url.is_some() {
+                            e.page_url = page_url.clone();
+                        }
+                    }
+                }
+                // 以前は見つからなかったアイコンも、URL が分かったので再挑戦する
+                if matches!(self.icons.get(&sha1), Some(IconSlot::Missing)) {
+                    self.icons.remove(&sha1);
+                }
+            }
             CheckMsg::Update(sha1, info) => {
                 for e in &mut self.entries {
                     if e.sha1 == sha1 && e.update.is_available() {
@@ -506,6 +558,54 @@ impl App {
             }
             CheckMsg::Done => {}
         }
+    }
+
+    /// プレビューペインが実際に表示されるか (狭い端末では隠れる)。
+    pub fn pane_visible(&self) -> bool {
+        self.pane && self.term_width >= 80
+    }
+
+    /// カーソル行のアイコン取得が必要なら依頼を返す。
+    pub fn icon_request(&mut self) -> Option<Effect> {
+        if !self.pane_visible() || self.picker.is_none() {
+            return None;
+        }
+        let e = self.current_entry()?;
+        if e.sha1.is_empty() {
+            return None;
+        }
+        let sha1 = e.sha1.clone();
+        if self.icons.contains(&sha1) {
+            self.icons.get(&sha1);
+            return None;
+        }
+        if self.icon_inflight.as_deref() == Some(sha1.as_str()) {
+            return None;
+        }
+        let e = self.current_entry()?;
+        let req = IconRequest {
+            sha1: sha1.clone(),
+            jar_path: e.path.clone(),
+            icon_path: e.icon_path.clone(),
+            icon_url: e.icon_url.clone().filter(|u| !self.icon_failed.contains(u)),
+            cache_dir: self.cache_dir.clone(),
+        };
+        self.icon_inflight = Some(sha1);
+        Some(Effect::LoadIcon(req))
+    }
+
+    fn apply_icon(&mut self, out: IconOutcome) {
+        if self.icon_inflight.as_deref() == Some(out.sha1.as_str()) {
+            self.icon_inflight = None;
+        }
+        if let Some(u) = out.failed_url {
+            self.icon_failed.insert(u);
+        }
+        let slot = match out.image {
+            Some(img) => IconSlot::Ready(img),
+            None => IconSlot::Missing,
+        };
+        self.icons.insert(out.sha1, slot);
     }
 
     /// 更新の適用中は他の操作を受け付けない。
@@ -611,6 +711,8 @@ impl App {
                             new.update = UpdateStatus::UpToDate(*source);
                         }
                         new.project = old.project.clone();
+                        new.icon_url = old.icon_url.clone();
+                        new.page_url = old.page_url.clone();
                         new.client_only |= old.client_only;
                         self.update_batch.push(UpdateItem {
                             old_entry: old,
@@ -847,6 +949,10 @@ impl App {
                 } else {
                     self.prefix = Some('d');
                 }
+            }
+            KeyCode::Char('i') => {
+                self.count = None;
+                self.pane = !self.pane;
             }
             KeyCode::Char('U') => {
                 self.count = None;
