@@ -98,7 +98,9 @@ impl Backup {
                 Err(e) => return Err(e),
             }
         }
-        Err(std::io::Error::other("バックアップ先を作れません"))
+        Err(std::io::Error::other(crate::t!(
+            "update.cannot_create_the_backup"
+        )))
     }
 
     /// 何も退避しなかった場合は空のディレクトリを片付ける。
@@ -182,9 +184,14 @@ fn install(
     expected_sha1: &str,
 ) -> Result<Installed, String> {
     if !valid_filename(filename) {
-        return Err(format!("不正なファイル名です: {filename}"));
+        return Err(crate::i18n::tr_args(
+            "update.invalid_file_name",
+            &[("filename", (filename).to_string())],
+        ));
     }
-    let parent = old.parent().ok_or("保存先が不明です")?;
+    let parent = old
+        .parent()
+        .ok_or(crate::t!("update.destination_unknown"))?;
     let final_name = if enabled {
         filename.to_string()
     } else {
@@ -192,7 +199,10 @@ fn install(
     };
     let final_path = parent.join(&final_name);
     if final_path != old && final_path.symlink_metadata().is_ok() {
-        return Err(format!("{final_name} が既に存在するため更新できません"));
+        return Err(crate::i18n::tr_args(
+            "update.cannot_update_because_already",
+            &[("final_name", (final_name).to_string())],
+        ));
     }
 
     let part = parent.join(format!("{filename}.part"));
@@ -202,30 +212,42 @@ fn install(
     });
     if let Err(e) = write {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("ダウンロードしたファイルを書き込めません: {e}"));
+        return Err(crate::i18n::tr_args(
+            "update.cannot_write_the_downloaded",
+            &[("e", (e).to_string())],
+        ));
     }
 
     let actual = sha1_hex(bytes);
     if !actual.eq_ignore_ascii_case(expected_sha1) {
         let _ = std::fs::remove_file(&part);
-        return Err(format!(
-            "SHA1 が一致しません (期待 {expected_sha1}, 実際 {actual})"
+        return Err(crate::i18n::tr_args(
+            "update.sha1_mismatch_expected_got",
+            &[
+                ("expected_sha1", (expected_sha1).to_string()),
+                ("actual", (actual).to_string()),
+            ],
         ));
     }
 
     let result = (|| {
-        let dir = backup
-            .ensure()
-            .map_err(|e| format!("バックアップ先を作れません: {e}"))?;
+        let dir = backup.ensure().map_err(|e| {
+            crate::i18n::tr_args("app.cannot_create_the_backup", &[("e", (e).to_string())])
+        })?;
         let old_name = old
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let backup_path = unique_path(&dir, &old_name);
-        move_file(old, &backup_path).map_err(|e| format!("旧ファイルを退避できません: {e}"))?;
+        move_file(old, &backup_path).map_err(|e| {
+            crate::i18n::tr_args("update.cannot_move_the_old", &[("e", (e).to_string())])
+        })?;
         if let Err(e) = std::fs::rename(&part, &final_path) {
             let _ = move_file(&backup_path, old);
-            return Err(format!("新しいファイルを配置できません: {e}"));
+            return Err(crate::i18n::tr_args(
+                "update.cannot_place_the_new",
+                &[("e", (e).to_string())],
+            ));
         }
         Ok(Installed {
             old_path: old.to_path_buf(),
@@ -241,19 +263,21 @@ fn install(
 
 async fn download(url: &str) -> Result<Vec<u8>, String> {
     let client = build_client_with_timeout(url, 600).map_err(|e| e.to_string())?;
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("ダウンロードに失敗: {e}"))?;
+    let resp =
+        client.get(url).send().await.map_err(|e| {
+            crate::i18n::tr_args("update.download_failed", &[("e", (e).to_string())])
+        })?;
     let status = resp.status();
     if !status.is_success() {
-        return Err(format!("ダウンロードに失敗: HTTP {}", status.as_u16()));
+        return Err(crate::i18n::tr_args(
+            "update.download_failed_http",
+            &[("0", (status.as_u16()).to_string())],
+        ));
     }
     resp.bytes()
         .await
         .map(|b| b.to_vec())
-        .map_err(|e| format!("ダウンロードに失敗: {e}"))
+        .map_err(|e| crate::i18n::tr_args("update.download_failed", &[("e", (e).to_string())]))
 }
 
 /// (バイト列, ファイル名, 期待する SHA1)
@@ -262,12 +286,12 @@ async fn fetch(cfg: &CheckConfig, job: &UpdateJob) -> Result<(Vec<u8>, String, S
         UpdateInfo::Modrinth { file, .. } => {
             let f = file
                 .as_ref()
-                .ok_or("ダウンロード可能なファイルがありません")?;
+                .ok_or(crate::t!("update.no_downloadable_file"))?;
             let sha1 = f
                 .sha1
                 .clone()
                 .filter(|s| !s.is_empty())
-                .ok_or("SHA1 が無いため検証できません")?;
+                .ok_or(crate::t!("update.cannot_verify_no_sha1"))?;
             let bytes = download(&f.url).await?;
             Ok((bytes, f.filename.clone(), sha1))
         }
@@ -280,23 +304,29 @@ async fn fetch(cfg: &CheckConfig, job: &UpdateJob) -> Result<(Vec<u8>, String, S
             let key = cfg
                 .curseforge_key
                 .as_deref()
-                .ok_or("CurseForge の API キーが未設定です")?;
+                .ok_or(crate::t!("update.curseforge_api_key_is"))?;
             let cf = CurseForgeClient::new(&cfg.curseforge_base, key);
             let detail = cf
                 .file(*mod_id, *file_id)
                 .await
                 .map_err(|e| format!("CurseForge: {e:#}"))?;
             let Some(url) = detail.download_url.clone().filter(|u| !u.is_empty()) else {
-                return Err(format!(
-                    "手動DL必要: {}",
-                    website_url.as_deref().unwrap_or("(URL 不明)")
+                return Err(crate::i18n::tr_args(
+                    "update.manual_download_required",
+                    &[(
+                        "0",
+                        (website_url
+                            .as_deref()
+                            .unwrap_or(&crate::t!("update.url_unknown")))
+                        .to_string(),
+                    )],
                 ));
             };
             let sha1 = detail
                 .sha1()
                 .map(String::from)
                 .filter(|s| !s.is_empty())
-                .ok_or("SHA1 が無いため検証できません")?;
+                .ok_or(crate::t!("update.cannot_verify_no_sha1"))?;
             let name = if detail.file_name.is_empty() {
                 filename.clone()
             } else {
@@ -321,11 +351,13 @@ pub async fn run_updates(
     let total = jobs.len();
     let mut new_deps: Vec<String> = Vec::new();
     for (i, job) in jobs.iter().enumerate() {
-        emit(UpdateMsg::Progress(format!(
-            "更新中 {}/{}: {}",
-            i + 1,
-            total,
-            job.name
+        emit(UpdateMsg::Progress(crate::i18n::tr_args(
+            "update.updating",
+            &[
+                ("0", (i + 1).to_string()),
+                ("1", (total).to_string()),
+                ("2", (job.name).to_string()),
+            ],
         )));
         let result = match fetch(cfg, job).await {
             Err(e) => Err(e),
@@ -369,7 +401,10 @@ pub async fn run_updates(
                     .unwrap_or_else(|| id.clone())
             })
             .collect();
-        warnings.push(format!("新しい必須依存があります: {}", names.join(", ")));
+        warnings.push(crate::i18n::tr_args(
+            "update.new_required_dependencies",
+            &[("0", (names.join(", ")).to_string())],
+        ));
     }
     emit(UpdateMsg::Finished {
         backup_dir: backup.dir.clone(),

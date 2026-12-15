@@ -137,13 +137,19 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::from(""),
-                        Line::from(format!("  {name} フォルダがありません: {}", mdir.display())),
-                        Line::from("  フォルダを作ったあと r で読み込めます"),
+                        Line::from(crate::i18n::tr_args(
+                            "ui.the_folder_does_not",
+                            &[
+                                ("name", (name).to_string()),
+                                ("0", (mdir.display()).to_string()),
+                            ],
+                        )),
+                        Line::from(crate::t!("ui.create_the_folder_then")),
                     ])
                     .block(Block::bordered().title(if plugin {
-                        " プラグイン "
+                        crate::t!("ui.plugins")
                     } else {
-                        " MOD "
+                        " MOD ".to_string()
                     })),
                     main,
                 );
@@ -152,7 +158,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                     Some(m) if m.error => (m.text, Style::new().fg(Color::Red)),
                     Some(m) => (m.text, Style::new()),
                     None => (
-                        "r:再読込 :q 終了".to_string(),
+                        crate::t!("ui.r_reload_q_quit").to_string(),
                         Style::new().fg(Color::DarkGray),
                     ),
                 };
@@ -286,7 +292,7 @@ fn draw_pane_bottom(
 
 /// プレビューペイン (アイコン + 詳細)。
 fn draw_pane(f: &mut Frame, app: &mut App, area: Rect) {
-    let block = Block::bordered().title(" プレビュー ");
+    let block = Block::bordered().title(crate::t!("ui.preview"));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let Some(e) = app.current_entry().cloned() else {
@@ -321,34 +327,36 @@ fn draw_pane(f: &mut Frame, app: &mut App, area: Rect) {
         e.name.clone(),
         Style::new().add_modifier(Modifier::BOLD),
     ))];
-    lines.push(label("バージョン", e.version.clone()));
+    lines.push(label(&crate::t!("ui.version"), e.version.clone()));
     if !e.mod_ids.is_empty() {
         lines.push(label("ID", e.mod_ids.join(", ")));
     }
     lines.push(label(
-        "ローダー",
+        &crate::t!("ui.loader"),
         e.loader
             .map(|l| l.label().to_string())
             .unwrap_or("?".into()),
     ));
     if e.client_only {
-        lines.push(label("クライアント専用", "はい".into()));
+        lines.push(label(&crate::t!("ui.client_only"), crate::t!("ui.yes")));
     }
     let st = match &e.update {
-        UpdateStatus::Available { latest, .. } => format!("⬆ {latest}"),
+        UpdateStatus::Available { latest, .. } => {
+            crate::i18n::tr_args("ui.text", &[("latest", (latest).to_string())])
+        }
         other => other.label(),
     };
     lines.push(Line::from(vec![
-        Span::styled("更新: ", Style::new().fg(Color::DarkGray)),
+        Span::styled(crate::t!("ui.update"), Style::new().fg(Color::DarkGray)),
         Span::styled(st, status_style(&e.update)),
     ]));
     if !e.missing_deps.is_empty() {
         lines.push(Line::from(vec![
-            Span::styled("依存不足: ", Style::new().fg(Color::Yellow)),
+            Span::styled(crate::t!("ui.missing_deps"), Style::new().fg(Color::Yellow)),
             Span::raw(e.missing_deps.join(", ")),
         ]));
     }
-    lines.push(label("ファイル", e.file_name.clone()));
+    lines.push(label(&crate::t!("ui.file"), e.file_name.clone()));
     let url = e
         .project
         .as_ref()
@@ -419,10 +427,12 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
             .left_aligned(),
         )
         .title_top(
-            Line::from(format!(
-                " 絞込:{} 並び:{} ",
-                app.filter.label(),
-                app.sort.label()
+            Line::from(crate::i18n::tr_args(
+                "ui.filter_sort",
+                &[
+                    ("0", (app.filter.label()).to_string()),
+                    ("1", (app.sort.label()).to_string()),
+                ],
             ))
             .left_aligned(),
         )
@@ -484,8 +494,16 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
-    let header = Row::new(["", "", "名前", "バージョン", "更新", "元", "ファイル"])
-        .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
+    let header = Row::new([
+        String::new(),
+        String::new(),
+        crate::t!("ui.name"),
+        crate::t!("ui.version"),
+        crate::t!("ui.update_2"),
+        crate::t!("ui.source"),
+        crate::t!("ui.file"),
+    ])
+    .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
     let table = Table::new(
         rows,
         [
@@ -593,13 +611,16 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
                     (Line::from(msg.clone()), Style::new().fg(Color::Red), None)
                 } else if let Some(e) = app.current_entry().filter(|e| !e.missing_deps.is_empty()) {
                     (
-                        Line::from(format!("依存不足: {}", e.missing_deps.join(", "))),
+                        Line::from(crate::i18n::tr_args(
+                            "ui.missing_deps_2",
+                            &[("0", (e.missing_deps.join(", ")).to_string())],
+                        )),
                         Style::new().fg(Color::Yellow),
                         None,
                     )
                 } else if matches!(app.mode, Mode::Visual { .. }) {
                     (
-                        Line::from("-- 範囲選択 --  Space:切替 Esc:解除"),
+                        Line::from(crate::t!("ui.visual_space_toggle_esc")),
                         Style::new().add_modifier(Modifier::BOLD),
                         None,
                     )
@@ -639,7 +660,7 @@ pub fn draw_help(f: &mut Frame, area: Rect, first: &[&str], second: &[&str]) {
 }
 
 pub fn draw_help_lines(f: &mut Frame, area: Rect, all: &[String]) {
-    draw_popup(f, area, " ヘルプ ", all, 0);
+    draw_popup(f, area, &crate::t!("ui.help_title"), all, 0);
 }
 
 /// 中央に出す枠つきのポップアップ。`scroll` は先頭からの行数。

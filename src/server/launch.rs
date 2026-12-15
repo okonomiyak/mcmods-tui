@@ -50,13 +50,19 @@ impl LaunchConfig {
             Some(StrOrVec::One(s)) => {
                 let v = super::config::split_command(s);
                 if v.is_empty() {
-                    return Err(format!("{CONFIG_FILE}: start_command が空です"));
+                    return Err(crate::i18n::tr_args(
+                        "launch.start_command_is_empty",
+                        &[("CONFIG_FILE", (CONFIG_FILE).to_string())],
+                    ));
                 }
                 Some(v)
             }
             Some(StrOrVec::Many(v)) => {
                 if v.is_empty() || v[0].trim().is_empty() {
-                    return Err(format!("{CONFIG_FILE}: start_command が空です"));
+                    return Err(crate::i18n::tr_args(
+                        "launch.start_command_is_empty",
+                        &[("CONFIG_FILE", (CONFIG_FILE).to_string())],
+                    ));
                 }
                 Some(v.clone())
             }
@@ -70,12 +76,26 @@ pub fn load_config(dir: &Path) -> Result<LaunchConfig, String> {
     let text = match fs::read_to_string(&p) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LaunchConfig::default()),
-        Err(e) => return Err(format!("{CONFIG_FILE} を読めません: {e}")),
+        Err(e) => {
+            return Err(crate::i18n::tr_args(
+                "launch.cannot_read",
+                &[
+                    ("CONFIG_FILE", (CONFIG_FILE).to_string()),
+                    ("e", (e).to_string()),
+                ],
+            ));
+        }
     };
     toml::from_str(&text).map_err(|e| {
         let first = e.to_string();
         let first = first.lines().next().unwrap_or("").to_string();
-        format!("{CONFIG_FILE} の形式が不正です: {first}")
+        crate::i18n::tr_args(
+            "launch.invalid_format_in",
+            &[
+                ("CONFIG_FILE", (CONFIG_FILE).to_string()),
+                ("first", (first).to_string()),
+            ],
+        )
     })
 }
 
@@ -204,7 +224,14 @@ pub fn resolve(
             .file_stem()
             .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("java"));
         let j = is_java.then(|| argv[0].clone());
-        return Ok(mk(argv, format!("{CONFIG_FILE} の start_command"), j));
+        return Ok(mk(
+            argv,
+            crate::i18n::tr_args(
+                "launch.start_command_in",
+                &[("CONFIG_FILE", (CONFIG_FILE).to_string())],
+            ),
+            j,
+        ));
     }
 
     // Forge / NeoForge (1.17 以降) の起動スクリプト
@@ -212,11 +239,7 @@ pub fn resolve(
         if cfg!(windows) {
             if dir.join("run.bat").is_file() {
                 let argv = ["cmd", "/C", "run.bat", "nogui"].map(String::from).to_vec();
-                return Ok(mk(
-                    argv,
-                    "自動判定: run.bat (Forge/NeoForge)".into(),
-                    Some(java),
-                ));
+                return Ok(mk(argv, crate::t!("launch.auto_run_bat_forge"), Some(java)));
             }
         } else {
             let sh = dir.join("run.sh");
@@ -231,11 +254,7 @@ pub fn resolve(
                 } else {
                     ["sh", "run.sh", "nogui"].map(String::from).to_vec()
                 };
-                return Ok(mk(
-                    argv,
-                    "自動判定: run.sh (Forge/NeoForge)".into(),
-                    Some(java),
-                ));
+                return Ok(mk(argv, crate::t!("launch.auto_run_sh_forge"), Some(java)));
             }
         }
     }
@@ -247,12 +266,19 @@ pub fn resolve(
             argv.extend(["-jar".to_string(), jar.clone(), "nogui".to_string()]);
             Ok(mk(
                 argv,
-                format!("自動判定: {jar} ({})", server.kind.label()),
+                crate::i18n::tr_args(
+                    "launch.auto",
+                    &[
+                        ("jar", (jar).to_string()),
+                        ("0", (server.kind.label()).to_string()),
+                    ],
+                ),
                 Some(java),
             ))
         }
-        None => Err(format!(
-            "起動コマンドを判定できません。{CONFIG_FILE} に start_command を設定してください (例: start_command = \"java -jar server.jar nogui\")"
+        None => Err(crate::i18n::tr_args(
+            "launch.cannot_determine_the_start",
+            &[("CONFIG_FILE", (CONFIG_FILE).to_string())],
         )),
     }
 }
@@ -324,9 +350,13 @@ pub fn java_required(mc: &str) -> Option<u32> {
 pub fn java_warning(major: u32, mc: Option<&str>) -> Option<String> {
     let need = java_required(mc?)?;
     (major < need).then(|| {
-        format!(
-            "Java {major} では Minecraft {} を起動できません (Java {need} 以上が必要)",
-            mc.unwrap_or("")
+        crate::i18n::tr_args(
+            "launch.java_cannot_run_minecraft",
+            &[
+                ("major", (major).to_string()),
+                ("0", (mc.unwrap_or("")).to_string()),
+                ("need", (need).to_string()),
+            ],
         )
     })
 }

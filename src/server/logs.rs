@@ -54,11 +54,11 @@ impl LogFilter {
             LogFilter::Error => LogFilter::All,
         }
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            LogFilter::All => "ALL",
-            LogFilter::Warn => "WARN以上",
-            LogFilter::Error => "ERROR",
+            LogFilter::All => "ALL".to_string(),
+            LogFilter::Warn => crate::t!("logfilter.warn_and_above"),
+            LogFilter::Error => "ERROR".to_string(),
         }
     }
     pub fn accepts(self, l: Level) -> bool {

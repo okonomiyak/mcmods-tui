@@ -17,8 +17,8 @@ use crate::tabs::config::ConfigTab;
 use crate::tabs::logview::LogsTab;
 use crate::tabs::overview::OverviewTab;
 use crate::tabs::players::PlayersTab;
-use crate::tabs::server::{QUIT_PROMPT, ServerMsg, ServerTab};
-use crate::tabs::settings::{E37, SettingsTab};
+use crate::tabs::server::{ServerMsg, ServerTab};
+use crate::tabs::settings::SettingsTab;
 use crate::tabs::worlds::WorldsTab;
 use crate::tabs::{DrawCtx, Out, Pane, Sender, ShellEffect, TabId};
 
@@ -227,9 +227,9 @@ impl Shell {
                             password,
                             lines,
                         }),
-                        None => self.set_message(crate::tabs::server::NO_SENDER, true),
+                        None => self.set_message(crate::t!("server.no_way_to_send"), true),
                     },
-                    Sender::None => self.set_message(crate::tabs::server::NO_SENDER, true),
+                    Sender::None => self.set_message(crate::t!("server.no_way_to_send"), true),
                 },
                 e => v.push(e),
             }
@@ -266,7 +266,7 @@ impl Shell {
             java_warning: self.srv.java_warning(),
             mod_counts: self.mods.counts(),
             mods_missing: self.mods_missing,
-            mods_loaded: !self.mods.progress.starts_with("読み込み中"),
+            mods_loaded: !self.mods.progress.starts_with(&crate::t!("shell.loading")),
             plugin_counts: self.tabs.contains(&TabId::Plugins).then(|| {
                 if self.plugins_missing {
                     None
@@ -390,14 +390,14 @@ impl Shell {
         };
         let num = |a: &str| a.parse::<usize>().ok().filter(|n| *n >= 1);
         let bad = |s: &mut Self| {
-            s.set_message("E474: 引数が不正です (タブ番号は 1 以上)", true);
+            s.set_message(crate::t!("shell.e474_invalid_argument_tab"), true);
             Vec::new()
         };
         Some(match name {
             "tab" => match num(arg) {
                 Some(n) => self.goto_tab(n - 1),
                 None if arg.is_empty() => {
-                    self.set_message("E471: 引数が必要です (:tab N)", true);
+                    self.set_message(crate::t!("shell.e471_argument_required_tab"), true);
                     Vec::new()
                 }
                 None => bad(self),
@@ -437,16 +437,13 @@ impl Shell {
 
     fn try_quit(&mut self) {
         if self.settings_dirty() {
-            self.set_message(E37, true);
+            self.set_message(crate::t!("settings.e37_no_write_since"), true);
         } else if self.srv.alive() {
             if self.srv.stopping() {
-                self.set_message(
-                    "サーバーの停止を待っています (サーバータブの :kill で強制終了できます)",
-                    false,
-                );
+                self.set_message(crate::t!("shell.waiting_for_the_server"), false);
             } else {
                 self.quit_confirm = true;
-                self.set_message(QUIT_PROMPT, false);
+                self.set_message(crate::t!("server.the_server_is_running"), false);
             }
         } else {
             self.should_quit = true;
@@ -457,7 +454,7 @@ impl Shell {
     fn quit_confirm_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         self.quit_confirm = false;
         if !matches!(key.code, KeyCode::Char('y' | 'Y')) {
-            self.set_message("キャンセルしました", false);
+            self.set_message(crate::t!("app.cancelled"), false);
             return Vec::new();
         }
         let mut out = self.out();
@@ -714,8 +711,13 @@ impl Shell {
                     } else {
                         "mods"
                     };
-                    self.list_app(id)
-                        .set_message(format!("{name} フォルダがありません"), true);
+                    self.list_app(id).set_message(
+                        crate::i18n::tr_args(
+                            "shell.the_folder_does_not",
+                            &[("name", (name).to_string())],
+                        ),
+                        true,
+                    );
                 }
             } else {
                 effects.push(Self::wrap_effect(id, e));
@@ -911,7 +913,10 @@ impl Shell {
                 }
                 let handled = self.pane_mut(id).is_some_and(|p| p.command(&cmd, &mut out));
                 if !handled {
-                    out.error(format!("E492: 不明なコマンド: {cmd}"));
+                    out.error(crate::i18n::tr_args(
+                        "app.e492_not_an_editor",
+                        &[("cmd", (cmd).to_string())],
+                    ));
                 }
                 self.apply_out(out)
             }

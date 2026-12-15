@@ -216,7 +216,7 @@ impl App {
             count: None,
             prefix: None,
             message: None,
-            progress: "読み込み中…".to_string(),
+            progress: crate::t!("app.loading").to_string(),
             cli_mc,
             cli_loader,
             detected_mc: None,
@@ -284,9 +284,9 @@ impl App {
             self.mc_display().unwrap_or("?"),
             self.loader_display().map(Loader::label).unwrap_or("?"),
             if self.is_auto_detected() {
-                " (自動推定)"
+                crate::t!("app.auto_detected")
             } else {
-                ""
+                String::new()
             }
         )
     }
@@ -309,7 +309,15 @@ impl App {
 
     pub fn counts_title(&self) -> String {
         let (t, e, d, u) = self.counts();
-        format!(" {t}件 | 有効 {e} | 無効 {d} | 更新 {u} ")
+        crate::i18n::tr_args(
+            "app.total_enabled_disabled_updates",
+            &[
+                ("t", (t).to_string()),
+                ("e", (e).to_string()),
+                ("d", (d).to_string()),
+                ("u", (u).to_string()),
+            ],
+        )
     }
 
     pub fn ruler(&self) -> String {
@@ -483,13 +491,16 @@ impl App {
                 match result {
                     Err(e) => {
                         self.progress = String::new();
-                        self.set_message(format!("読み込みに失敗しました: {e}"), true);
+                        self.set_message(
+                            crate::i18n::tr_args("app.failed_to_load", &[("e", (e).to_string())]),
+                            true,
+                        );
                         None
                     }
                     Ok(entries) => {
                         self.set_entries(entries);
                         if self.offline {
-                            self.progress = "オフライン (照合しません)".into();
+                            self.progress = crate::t!("app.offline_not_checking");
                             None
                         } else {
                             let items: Vec<CheckItem> = self
@@ -503,10 +514,10 @@ impl App {
                                 })
                                 .collect();
                             if items.is_empty() {
-                                self.progress = "照合完了".into();
+                                self.progress = crate::t!("app.check_complete");
                                 None
                             } else {
-                                self.progress = "照合を開始します…".into();
+                                self.progress = crate::t!("app.starting_the_check");
                                 Some(Effect::StartCheck { generation, items })
                             }
                         }
@@ -648,7 +659,7 @@ impl App {
     /// 更新の適用中は他の操作を受け付けない。
     fn busy(&mut self) -> bool {
         if self.updating {
-            self.set_message("更新中です。完了までお待ちください", true);
+            self.set_message(crate::t!("app.an_update_is_running"), true);
         }
         self.updating
     }
@@ -700,11 +711,11 @@ impl App {
     fn ask_update(&mut self, idxs: Vec<usize>) {
         let jobs = self.jobs_for(&idxs);
         if jobs.is_empty() {
-            self.set_message("更新できる MOD がありません", false);
+            self.set_message(crate::t!("app.no_mods_can_be"), false);
             return;
         }
         self.confirm = Some(Confirm {
-            prompt: format!("{}件を更新します。よろしいですか? (y/n)", jobs.len()),
+            prompt: crate::i18n::tr_args("app.update_item_s_y", &[("0", (jobs.len()).to_string())]),
             action: ConfirmAction::Update(jobs),
         });
     }
@@ -713,7 +724,7 @@ impl App {
         self.updating = true;
         self.update_batch.clear();
         self.update_failures.clear();
-        self.progress = format!("更新中 0/{}", jobs.len());
+        self.progress = crate::i18n::tr_args("app.updating_0", &[("0", (jobs.len()).to_string())]);
         let known_projects = self
             .entries
             .iter()
@@ -768,7 +779,7 @@ impl App {
                 warnings,
             } => {
                 self.updating = false;
-                self.progress = "更新完了".into();
+                self.progress = crate::t!("app.update_finished");
                 let ok = self.update_batch.len();
                 let failures = std::mem::take(&mut self.update_failures);
                 let items = std::mem::take(&mut self.update_batch);
@@ -783,18 +794,29 @@ impl App {
                 }
                 let mut text = if failures.is_empty() {
                     match &backup_dir {
-                        Some(d) => format!("{ok}件を更新しました (バックアップ: {})", d.display()),
-                        None => format!("{ok}件を更新しました"),
+                        Some(d) => crate::i18n::tr_args(
+                            "app.updated_item_s_backup",
+                            &[("ok", (ok).to_string()), ("0", (d.display()).to_string())],
+                        ),
+                        None => {
+                            crate::i18n::tr_args("app.updated_item_s", &[("ok", (ok).to_string())])
+                        }
                     }
                 } else {
-                    format!(
-                        "{ok}件を更新、{}件失敗: {}",
-                        failures.len(),
-                        failures.join(" / ")
+                    crate::i18n::tr_args(
+                        "app.updated_failed",
+                        &[
+                            ("ok", (ok).to_string()),
+                            ("0", (failures.len()).to_string()),
+                            ("1", (failures.join(" / ")).to_string()),
+                        ],
                     )
                 };
                 if !warnings.is_empty() {
-                    text.push_str(&format!(" / 警告: {}", warnings.join(" / ")));
+                    text.push_str(&crate::i18n::tr_args(
+                        "app.warning",
+                        &[("0", (warnings.join(" / ")).to_string())],
+                    ));
                 }
                 self.set_message(text, !failures.is_empty());
             }
@@ -803,7 +825,7 @@ impl App {
 
     fn request_reload(&mut self) -> Option<Effect> {
         self.generation += 1;
-        self.progress = "読み込み中…".into();
+        self.progress = crate::t!("app.loading");
         self.detected_mc = None;
         self.detected_loader = None;
         Some(Effect::Reload)
@@ -859,11 +881,11 @@ impl App {
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.confirm = None;
-                self.set_message("キャンセルしました", false);
+                self.set_message(crate::t!("app.cancelled"), false);
             }
             KeyCode::Char('c') if ctrl => {
                 self.confirm = None;
-                self.set_message("キャンセルしました", false);
+                self.set_message(crate::t!("app.cancelled"), false);
             }
             _ => {}
         }
@@ -1110,7 +1132,10 @@ impl App {
             let n = names.len();
             let mut s = names.iter().take(3).copied().collect::<Vec<_>>().join(", ");
             if n > 3 {
-                s.push_str(&format!(" 他{}件", n - 3));
+                s.push_str(&crate::i18n::tr_args(
+                    "app.and_more",
+                    &[("0", (n - 3).to_string())],
+                ));
             }
             s
         };
@@ -1128,13 +1153,19 @@ impl App {
                 .map(|&i| self.entries[i].name.as_str())
                 .collect(),
         );
-        Some(format!("{dependents} が {providers} に依存しています。"))
+        Some(crate::i18n::tr_args(
+            "app.depend_s_on",
+            &[
+                ("dependents", (dependents).to_string()),
+                ("providers", (providers).to_string()),
+            ],
+        ))
     }
 
     /// 無効にする MOD に他の有効な MOD が依存している場合の確認文。
     fn disable_guard_prompt(&self, idxs: &[usize]) -> Option<String> {
         self.dependency_warning(idxs)
-            .map(|w| format!("{w}無効にしますか? (y/n)"))
+            .map(|w| crate::i18n::tr_args("app.disable_it_y_n", &[("w", (w).to_string())]))
     }
 
     // ---------- 削除 (mods_backup へ移動) ----------
@@ -1150,17 +1181,26 @@ impl App {
         let hi = hi.min(self.last_index());
         let idxs: Vec<usize> = (lo..=hi).map(|p| self.view[p]).collect();
         let note = if self.plugin {
-            "(プラグインのデータフォルダ plugins/<名前>/ は削除しません) "
+            crate::t!("app.the_plugin_data_folder")
         } else {
-            ""
+            String::new()
         };
         let mut prompt = if idxs.len() == 1 {
-            format!(
-                "{} を削除します。{note}よろしいですか? (y/n)",
-                self.entries[idxs[0]].name
+            crate::i18n::tr_args(
+                "app.delete_are_you_sure",
+                &[
+                    ("0", (self.entries[idxs[0]].name).to_string()),
+                    ("note", (note).to_string()),
+                ],
             )
         } else {
-            format!("{}件を削除します。{note}よろしいですか? (y/n)", idxs.len())
+            crate::i18n::tr_args(
+                "app.delete_item_s_are",
+                &[
+                    ("0", (idxs.len()).to_string()),
+                    ("note", (note).to_string()),
+                ],
+            )
         };
         if let Some(w) = self.dependency_warning(&idxs) {
             prompt.push(' ');
@@ -1196,12 +1236,17 @@ impl App {
             let entry = self.entries[idx].clone();
             let result = backup
                 .ensure()
-                .map_err(|e| format!("バックアップ先を作れません: {e}"))
+                .map_err(|e| {
+                    crate::i18n::tr_args("app.cannot_create_the_backup", &[("e", (e).to_string())])
+                })
                 .and_then(|dir| {
                     let dest = unique_path(&dir, &entry.file_name);
-                    move_file(&entry.path, &dest)
-                        .map(|_| dest)
-                        .map_err(|e| format!("{} を移動できません: {e}", entry.file_name))
+                    move_file(&entry.path, &dest).map(|_| dest).map_err(|e| {
+                        crate::i18n::tr_args(
+                            "app.cannot_move",
+                            &[("0", (entry.file_name).to_string()), ("e", (e).to_string())],
+                        )
+                    })
                 });
             match result {
                 Ok(dest) => {
@@ -1230,9 +1275,16 @@ impl App {
             self.redo.clear();
             if errors.is_empty() {
                 self.set_message(
-                    format!(
-                        "{n}件を削除しました ({}/{stamp}/ に移動、u で元に戻せます)",
-                        crate::update::backup_root_name(&self.dir)
+                    crate::i18n::tr_args(
+                        "app.deleted_item_s_moved",
+                        &[
+                            ("n", (n).to_string()),
+                            (
+                                "0",
+                                (crate::update::backup_root_name(&self.dir)).to_string(),
+                            ),
+                            ("stamp", (stamp).to_string()),
+                        ],
                     ),
                     false,
                 );
@@ -1241,10 +1293,13 @@ impl App {
         }
         if !errors.is_empty() {
             self.set_message(
-                format!(
-                    "{n}件を削除、{}件失敗: {}",
-                    errors.len(),
-                    errors.join(" / ")
+                crate::i18n::tr_args(
+                    "app.deleted_failed",
+                    &[
+                        ("n", (n).to_string()),
+                        ("0", (errors.len()).to_string()),
+                        ("1", (errors.join(" / ")).to_string()),
+                    ],
                 ),
                 true,
             );
@@ -1260,13 +1315,22 @@ impl App {
             if undo {
                 let dest = &item.entry.path;
                 if dest.symlink_metadata().is_ok() {
-                    errors.push(format!("{name}: {} が既に存在します", dest.display()));
+                    errors.push(crate::i18n::tr_args(
+                        "app.already_exists",
+                        &[
+                            ("name", (name).to_string()),
+                            ("0", (dest.display()).to_string()),
+                        ],
+                    ));
                     continue;
                 }
                 if !item.backup_path.exists() {
-                    errors.push(format!(
-                        "{name}: バックアップ {} が見つかりません",
-                        item.backup_path.display()
+                    errors.push(crate::i18n::tr_args(
+                        "app.backup_not_found",
+                        &[
+                            ("name", (name).to_string()),
+                            ("0", (item.backup_path.display()).to_string()),
+                        ],
                     ));
                     continue;
                 }
@@ -1279,7 +1343,10 @@ impl App {
             } else {
                 let key = base_key(&item.entry.path);
                 let Some(idx) = self.entries.iter().position(|e| base_key(&e.path) == key) else {
-                    errors.push(format!("{name}: 対象の MOD が見つかりません"));
+                    errors.push(crate::i18n::tr_args(
+                        "app.the_mod_was_not",
+                        &[("name", (name).to_string())],
+                    ));
                     continue;
                 };
                 let cur = self.entries[idx].clone();
@@ -1312,15 +1379,28 @@ impl App {
         sort_entries(&mut self.entries);
         self.refresh();
         let verb = if undo {
-            "元に戻しました"
+            crate::t!("app.undone")
         } else {
-            "もう一度削除しました"
+            crate::t!("app.deleted_again")
         };
         if errors.is_empty() {
-            self.set_message(format!("{n}件の削除を{verb}"), false);
+            self.set_message(
+                crate::i18n::tr_args(
+                    "app.deletion_s",
+                    &[("n", (n).to_string()), ("verb", (verb).to_string())],
+                ),
+                false,
+            );
         } else {
             self.set_message(
-                format!("{n}件の削除を{verb} / 失敗: {}", errors.join(" / ")),
+                crate::i18n::tr_args(
+                    "app.deletion_s_failed",
+                    &[
+                        ("n", (n).to_string()),
+                        ("verb", (verb).to_string()),
+                        ("0", (errors.join(" / ")).to_string()),
+                    ],
+                ),
                 true,
             );
         }
@@ -1358,16 +1438,26 @@ impl App {
             let extra = if done.is_empty() {
                 String::new()
             } else {
-                format!(" (成功 {}件)", done.len())
+                crate::i18n::tr_args("app.succeeded", &[("0", (done.len()).to_string())])
             };
             self.set_message(format!("{first}{extra}"), true);
         } else if done.len() == 1 {
             let e = &self.entries[done[0]];
-            let s = if e.enabled { "有効" } else { "無効" };
-            let text = format!("{} を{s}にしました", e.name);
+            let s = if e.enabled {
+                crate::t!("app.enabled")
+            } else {
+                crate::t!("app.disabled")
+            };
+            let text = crate::i18n::tr_args(
+                "app.text",
+                &[("0", (e.name).to_string()), ("s", (s).to_string())],
+            );
             self.set_message(text, false);
         } else if done.len() > 1 {
-            self.set_message(format!("{}件を切り替えました", done.len()), false);
+            self.set_message(
+                crate::i18n::tr_args("app.toggled_item_s", &[("0", (done.len()).to_string())]),
+                false,
+            );
         }
     }
 
@@ -1390,7 +1480,7 @@ impl App {
             return false;
         }
         let Some(op) = self.undo.pop() else {
-            self.set_message("これ以上戻せません", false);
+            self.set_message(crate::t!("app.nothing_more_to_undo"), false);
             return false;
         };
         match op {
@@ -1404,7 +1494,13 @@ impl App {
                     self.redo.push(UndoOp::Toggle(keys));
                 }
                 if errors.is_empty() {
-                    self.set_message(format!("{}件を元に戻しました", done.len()), false);
+                    self.set_message(
+                        crate::i18n::tr_args(
+                            "app.undid_item_s",
+                            &[("0", (done.len()).to_string())],
+                        ),
+                        false,
+                    );
                 } else {
                     self.report_toggle(&done, &errors);
                 }
@@ -1420,7 +1516,7 @@ impl App {
             return;
         }
         let Some(op) = self.redo.pop() else {
-            self.set_message("これ以上やり直せません", false);
+            self.set_message(crate::t!("app.nothing_more_to_redo"), false);
             return;
         };
         match op {
@@ -1434,7 +1530,13 @@ impl App {
                     self.undo.push(UndoOp::Toggle(keys));
                 }
                 if errors.is_empty() {
-                    self.set_message(format!("{}件をやり直しました", done.len()), false);
+                    self.set_message(
+                        crate::i18n::tr_args(
+                            "app.redid_item_s",
+                            &[("0", (done.len()).to_string())],
+                        ),
+                        false,
+                    );
                 } else {
                     self.report_toggle(&done, &errors);
                 }
@@ -1469,15 +1571,28 @@ impl App {
         sort_entries(&mut self.entries);
         self.refresh();
         let verb = if undo {
-            "元に戻しました"
+            crate::t!("app.undone")
         } else {
-            "やり直しました"
+            crate::t!("app.redone")
         };
         if errors.is_empty() {
-            self.set_message(format!("{n}件の更新を{verb}"), false);
+            self.set_message(
+                crate::i18n::tr_args(
+                    "app.update_s",
+                    &[("n", (n).to_string()), ("verb", (verb).to_string())],
+                ),
+                false,
+            );
         } else {
             self.set_message(
-                format!("{n}件の更新を{verb} / 失敗: {}", errors.join(" / ")),
+                crate::i18n::tr_args(
+                    "app.update_s_failed",
+                    &[
+                        ("n", (n).to_string()),
+                        ("verb", (verb).to_string()),
+                        ("0", (errors.join(" / ")).to_string()),
+                    ],
+                ),
                 true,
             );
         }
@@ -1501,17 +1616,28 @@ impl App {
             .entries
             .iter()
             .position(|e| base_key(&e.path) == key)
-            .ok_or_else(|| format!("{name}: 対象の MOD が見つかりません"))?;
+            .ok_or_else(|| {
+                crate::i18n::tr_args("app.the_mod_was_not", &[("name", (name).to_string())])
+            })?;
         let cur_path = self.entries[idx].path.clone();
         if !cur_path.exists() {
-            return Err(format!("{name}: {} が見つかりません", cur_path.display()));
+            return Err(crate::i18n::tr_args(
+                "app.not_found",
+                &[
+                    ("name", (name).to_string()),
+                    ("0", (cur_path.display()).to_string()),
+                ],
+            ));
         }
         let mut new_item = item.clone();
         if undo {
             if !item.backup_path.exists() {
-                return Err(format!(
-                    "{name}: バックアップ {} が見つかりません",
-                    item.backup_path.display()
+                return Err(crate::i18n::tr_args(
+                    "app.backup_not_found",
+                    &[
+                        ("name", (name).to_string()),
+                        ("0", (item.backup_path.display()).to_string()),
+                    ],
                 ));
             }
             let undone_dir = backup_dir.join("undone");
@@ -1524,9 +1650,12 @@ impl App {
             move_file(&cur_path, &dest).map_err(|e| format!("{name}: {e}"))?;
             if restored.path.symlink_metadata().is_ok() {
                 let _ = move_file(&dest, &cur_path);
-                return Err(format!(
-                    "{name}: {} が既に存在します",
-                    restored.path.display()
+                return Err(crate::i18n::tr_args(
+                    "app.already_exists",
+                    &[
+                        ("name", (name).to_string()),
+                        ("0", (restored.path.display()).to_string()),
+                    ],
                 ));
             }
             if let Err(e) = move_file(&item.backup_path, &restored.path) {
@@ -1539,19 +1668,30 @@ impl App {
                 .undone_path
                 .clone()
                 .filter(|p| p.exists())
-                .ok_or_else(|| format!("{name}: 取り消し済みの新しいファイルが見つかりません"))?;
+                .ok_or_else(|| {
+                    crate::i18n::tr_args(
+                        "app.the_reverted_new_file",
+                        &[("name", (name).to_string())],
+                    )
+                })?;
             if item.backup_path.symlink_metadata().is_ok() {
-                return Err(format!(
-                    "{name}: {} が既に存在します",
-                    item.backup_path.display()
+                return Err(crate::i18n::tr_args(
+                    "app.already_exists",
+                    &[
+                        ("name", (name).to_string()),
+                        ("0", (item.backup_path.display()).to_string()),
+                    ],
                 ));
             }
             move_file(&cur_path, &item.backup_path).map_err(|e| format!("{name}: {e}"))?;
             if restored.path.symlink_metadata().is_ok() {
                 let _ = move_file(&item.backup_path, &cur_path);
-                return Err(format!(
-                    "{name}: {} が既に存在します",
-                    restored.path.display()
+                return Err(crate::i18n::tr_args(
+                    "app.already_exists",
+                    &[
+                        ("name", (name).to_string()),
+                        ("0", (restored.path.display()).to_string()),
+                    ],
                 ));
             }
             if let Err(e) = move_file(&undone, &restored.path) {
@@ -1628,7 +1768,7 @@ impl App {
                 self.input.clear();
                 self.cursor = origin;
                 match pat {
-                    None => self.set_message("E35: 前回の検索パターンがありません", true),
+                    None => self.set_message(crate::t!("app.e35_no_previous_search"), true),
                     Some(p) => {
                         self.last_search = Some(p);
                         self.last_forward = forward;
@@ -1655,7 +1795,7 @@ impl App {
     /// 最後の検索パターンで `times` 回移動する。
     fn search_from_cursor(&mut self, forward: bool, times: usize) {
         let Some(pat) = self.last_search.clone() else {
-            self.set_message("E35: 前回の検索パターンがありません", true);
+            self.set_message(crate::t!("app.e35_no_previous_search"), true);
             return;
         };
         let mut wrapped_any = false;
@@ -1666,16 +1806,22 @@ impl App {
                     wrapped_any |= w;
                 }
                 None => {
-                    self.set_message(format!("E486: パターンが見つかりません: {pat}"), true);
+                    self.set_message(
+                        crate::i18n::tr_args(
+                            "app.e486_pattern_not_found",
+                            &[("pat", (pat).to_string())],
+                        ),
+                        true,
+                    );
                     return;
                 }
             }
         }
         if wrapped_any {
             let m = if forward {
-                "下まで検索したので先頭から続けます"
+                crate::t!("app.search_hit_bottom_continuing")
             } else {
-                "上まで検索したので末尾から続けます"
+                crate::t!("app.search_hit_top_continuing")
             };
             self.set_message(m, false);
         } else {
@@ -1718,15 +1864,21 @@ impl App {
         let fmt = it.next().unwrap_or("");
         let path = it.next().map(str::trim).filter(|p| !p.is_empty());
         let Some(fmt) = ExportFormat::parse(fmt) else {
-            self.set_message(
-                "E474: 形式を指定してください (:export md|csv|json [パス])",
-                true,
-            );
+            self.set_message(crate::t!("app.e474_specify_a_format"), true);
             return;
         };
         match write_export(&self.visible_entries(), fmt, path) {
-            Ok((n, shown)) => self.set_message(format!("{n}件を {shown} に書き出しました"), false),
-            Err(e) => self.set_message(format!("書き出しに失敗しました: {e:#}"), true),
+            Ok((n, shown)) => self.set_message(
+                crate::i18n::tr_args(
+                    "app.exported_item_s_to",
+                    &[("n", (n).to_string()), ("shown", (shown).to_string())],
+                ),
+                false,
+            ),
+            Err(e) => self.set_message(
+                crate::i18n::tr_args("app.export_failed", &[("e", format!("{:#}", e))]),
+                true,
+            ),
         }
     }
 
@@ -1734,7 +1886,13 @@ impl App {
         self.filter = f;
         self.rebuild_view();
         self.set_message(
-            format!("絞込: {} ({}件)", f.label(), self.view.len()),
+            crate::i18n::tr_args(
+                "app.filter",
+                &[
+                    ("0", (f.label()).to_string()),
+                    ("1", (self.view.len()).to_string()),
+                ],
+            ),
             false,
         );
     }
@@ -1742,7 +1900,10 @@ impl App {
     pub fn set_sort(&mut self, k: SortKey) {
         self.sort = k;
         self.rebuild_view();
-        self.set_message(format!("並び: {}", k.label()), false);
+        self.set_message(
+            crate::i18n::tr_args("app.sort", &[("0", (k.label()).to_string())]),
+            false,
+        );
     }
 
     pub fn run_command(&mut self, cmd: &str) -> Option<Effect> {
@@ -1769,25 +1930,26 @@ impl App {
             c if c == "filter" || c.starts_with("filter ") => {
                 match Filter::parse(c["filter".len()..].trim()) {
                     Some(f) => self.set_filter(f),
-                    None => self.set_message(
-                        "E474: 引数が不正です (all|update|disabled|notfound|deps|client)",
-                        true,
-                    ),
+                    None => self.set_message(crate::t!("app.e474_invalid_argument_all"), true),
                 }
             }
             c if c == "sort" || c.starts_with("sort ") => {
                 match SortKey::parse(c["sort".len()..].trim()) {
                     Some(k) => self.set_sort(k),
-                    None => {
-                        self.set_message("E474: 引数が不正です (name|status|update|source)", true)
-                    }
+                    None => self.set_message(crate::t!("app.e474_invalid_argument_name"), true),
                 }
             }
             _ => {
                 if let Ok(n) = cmd.parse::<usize>() {
                     self.goto_line(n);
                 } else {
-                    self.set_message(format!("E492: 不明なコマンド: {cmd}"), true);
+                    self.set_message(
+                        crate::i18n::tr_args(
+                            "app.e492_not_an_editor",
+                            &[("cmd", (cmd).to_string())],
+                        ),
+                        true,
+                    );
                 }
             }
         }

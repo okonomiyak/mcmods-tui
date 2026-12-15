@@ -64,7 +64,14 @@ impl SettingsTab {
         let (bytes, exists, err) = match std::fs::read(&path) {
             Ok(b) => (b, true, None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false, None),
-            Err(e) => (Vec::new(), false, Some(format!("読み込めません: {e}"))),
+            Err(e) => (
+                Vec::new(),
+                false,
+                Some(crate::i18n::tr_args(
+                    "logs.cannot_read",
+                    &[("e", (e).to_string())],
+                )),
+            ),
         };
         let props = if exists {
             Props::parse(&bytes)
@@ -250,7 +257,7 @@ impl SettingsTab {
         match key.code {
             KeyCode::Esc => {
                 self.edit = None;
-                out.info("編集をキャンセルしました");
+                out.info(crate::t!("settings.edit_cancelled"));
             }
             KeyCode::Enter => {
                 let text: String = ed.buf.iter().collect();
@@ -316,14 +323,17 @@ impl SettingsTab {
     /// 保存する。初回は元のファイルを `.bak` に退避する。
     pub fn save(&mut self, out: &mut Out) -> bool {
         if self.file_exists && !self.is_dirty() {
-            out.info("変更はありません");
+            out.info(crate::t!("settings.no_changes"));
             return true;
         }
         let bytes = self.props.to_bytes();
         if self.file_exists && !self.bak_done {
             let bak = self.path.with_file_name("server.properties.bak");
             if let Err(e) = std::fs::copy(&self.path, &bak) {
-                out.error(format!("バックアップを作れません: {e}"));
+                out.error(crate::i18n::tr_args(
+                    "settings.cannot_create_the_backup",
+                    &[("e", (e).to_string())],
+                ));
                 return false;
             }
             self.bak_done = true;
@@ -337,7 +347,10 @@ impl SettingsTab {
         })();
         if let Err(e) = res {
             let _ = std::fs::remove_file(&tmp);
-            out.error(format!("保存に失敗しました: {e}"));
+            out.error(crate::i18n::tr_args(
+                "settings.save_failed",
+                &[("e", (e).to_string())],
+            ));
             return false;
         }
         let created = !self.file_exists;
@@ -345,12 +358,12 @@ impl SettingsTab {
         self.base_bytes = bytes;
         self.base_map = self.props.map();
         let mut msg = if created {
-            "server.properties を作成しました".to_string()
+            crate::t!("settings.created_server_properties").to_string()
         } else {
-            "server.properties を保存しました (元のファイルは server.properties.bak)".to_string()
+            crate::t!("settings.saved_server_properties_origin").to_string()
         };
         if out.running {
-            msg.push_str(" / サーバー起動中: 再起動するまで反映されません");
+            msg.push_str(&crate::t!("settings.server_is_running_applies"));
         }
         out.info(msg);
         true
@@ -382,29 +395,35 @@ impl SettingsTab {
             Span::styled(key.to_string(), Style::new().add_modifier(Modifier::BOLD)),
             Span::styled(
                 if self.rows.get(self.cursor).is_some_and(|r| !r.in_file) {
-                    "  (ファイルに未設定: 既定値を表示)"
+                    crate::t!("settings.not_set_in_the")
                 } else {
-                    ""
+                    String::new()
                 },
                 dim,
             ),
         ])];
         match def {
             Some(d) => {
-                v.push(Line::from(d.desc.to_string()));
+                let pid = format!("prop.{}", d.key);
+                let text = crate::i18n::tr(&pid);
+                v.push(Line::from(if text == pid {
+                    d.desc.to_string()
+                } else {
+                    text
+                }));
                 v.push(Line::from(vec![
-                    Span::styled("型: ", dim),
+                    Span::styled(crate::t!("settings.type"), dim),
                     Span::raw(ty_label(d.ty)),
-                    Span::styled("  既定値: ", dim),
+                    Span::styled(crate::t!("settings.default"), dim),
                     Span::raw(if d.default.is_empty() {
-                        "(空)".to_string()
+                        crate::t!("settings.empty").to_string()
                     } else {
                         d.default.to_string()
                     }),
                 ]));
             }
             None => v.push(Line::from(Span::styled(
-                "未知のキー (文字列として扱います)",
+                crate::t!("settings.unknown_key_treated_as"),
                 dim,
             ))),
         }
@@ -450,17 +469,17 @@ impl Pane for SettingsTab {
                         let i = opts.iter().position(|o| *o == cur).map_or(0, |i| i + 1);
                         self.set_value(&k, opts[i % opts.len()]);
                     }
-                    _ => out.info("Enter か c で値を編集します"),
+                    _ => out.info(crate::t!("settings.press_enter_or_c")),
                 }
             }
             KeyCode::Enter | KeyCode::Char('c') if !ctrl => self.edit_current(),
             KeyCode::Char('u') if !ctrl => {
                 if !self.undo() {
-                    out.info("これ以上戻せません");
+                    out.info(crate::t!("app.nothing_more_to_undo"));
                 }
             }
             KeyCode::Char('r') if ctrl && !self.redo() => {
-                out.info("これ以上やり直せません");
+                out.info(crate::t!("app.nothing_more_to_redo"));
             }
             _ => {}
         }
@@ -480,7 +499,7 @@ impl Pane for SettingsTab {
             }
             "e!" => {
                 self.reload();
-                out.info("読み直しました (未保存の編集は破棄)");
+                out.info(crate::t!("settings.reloaded_unsaved_edits_discard"));
                 true
             }
             _ => false,
@@ -491,13 +510,16 @@ impl Pane for SettingsTab {
         self.search = Some(pat.to_string());
         match self.find_key(pat, self.cursor, forward) {
             Some(i) => self.cursor = i,
-            None => out.error(format!("E486: パターンが見つかりません: {pat}")),
+            None => out.error(crate::i18n::tr_args(
+                "app.e486_pattern_not_found",
+                &[("pat", (pat).to_string())],
+            )),
         }
     }
 
     fn search_next(&mut self, reverse: bool, count: usize, out: &mut Out) {
         let Some(p) = self.search.clone() else {
-            out.error("E35: 直前の検索パターンがありません");
+            out.error(crate::t!("config.e35_no_previous_search"));
             return;
         };
         for _ in 0..count.max(1) {
@@ -520,13 +542,13 @@ impl Pane for SettingsTab {
             return e
                 .error
                 .clone()
-                .map(|m| format!("入力エラー: {m}"))
-                .unwrap_or_else(|| "Enter:確定 Esc:取消".into());
+                .map(|m| crate::i18n::tr_args("settings.input_error", &[("m", (m).to_string())]))
+                .unwrap_or_else(|| crate::t!("settings.enter_confirm_esc_cancel"));
         }
         if self.picker.is_some() {
-            return "j/k:選択 Enter:決定 Esc:取消".into();
+            return crate::t!("settings.j_k_select_enter");
         }
-        "{k1:settings.toggle_bool}:切替 {k:settings.edit}:編集 {k1:undo}:戻す {k1:search.forward}:検索 :w 保存 :wq 保存して終了 :q! 破棄".into()
+        crate::t!("settings.toggle_edit_undo_search")
     }
 
     fn ruler(&self) -> String {
@@ -537,14 +559,14 @@ impl Pane for SettingsTab {
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "設定タブ (server.properties)",
-            "  :w                   保存 (初回は server.properties.bak に元の内容を退避)",
-            "  :wq / :x             保存して終了",
-            "  :q!                  未保存の編集を捨てて終了",
-            "  :e!                  ディスクから読み直す (編集は破棄)",
-            "  * は未保存の変更、薄い表示は既定値と同じ値です",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("settings.settings_tab_server_properties"),
+            crate::t!("settings.w_save_the_first"),
+            crate::t!("settings.wq_x_save_and"),
+            crate::t!("settings.q_discard_unsaved_edits"),
+            crate::t!("settings.e_reload_from_disk"),
+            crate::t!("settings.marks_unsaved_changes_dim"),
         ]
     }
 
@@ -552,13 +574,16 @@ impl Pane for SettingsTab {
         let [table_area, desc_area] =
             Layout::vertical([Constraint::Min(3), Constraint::Length(5)]).areas(area);
         let dirty = self.is_dirty();
-        let mut title = format!(" 設定: {} ", self.path.display());
+        let mut title = crate::i18n::tr_args(
+            "settings.settings",
+            &[("0", (self.path.display()).to_string())],
+        );
         if dirty {
             title.push_str("[+] ");
         }
         let mut block = Block::bordered().title(title);
         if !self.file_exists {
-            block = block.title_bottom(" ファイルがありません (:w で作成) ");
+            block = block.title_bottom(crate::t!("settings.no_file_w_to"));
         }
         if let Some(e) = &self.load_error {
             block = block.title_bottom(format!(" {e} "));
@@ -592,7 +617,7 @@ impl Pane for SettingsTab {
                 }
                 let editing_this = self.edit.as_ref().is_some_and(|e| e.key == r.key);
                 let value = if editing_this {
-                    "(編集中)".to_string()
+                    crate::t!("settings.editing").to_string()
                 } else {
                     self.display_value(&r.key)
                 };
@@ -608,8 +633,12 @@ impl Pane for SettingsTab {
                 }
             })
             .collect();
-        let header = Row::new(vec!["", "キー", "値"])
-            .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
+        let header = Row::new(vec![
+            String::new(),
+            crate::t!("settings.key"),
+            crate::t!("settings.value"),
+        ])
+        .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED));
         let table = Table::new(
             rows,
             [
@@ -624,7 +653,7 @@ impl Pane for SettingsTab {
         f.render_widget(table, table_area);
 
         // 説明 / 編集欄
-        let desc_block = Block::bordered().title(" 説明 ");
+        let desc_block = Block::bordered().title(crate::t!("settings.description"));
         let desc_inner = desc_block.inner(desc_area);
         f.render_widget(desc_block, desc_area);
         if let Some(ed) = &self.edit {

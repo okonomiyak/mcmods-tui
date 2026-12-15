@@ -23,26 +23,9 @@ pub struct Popup {
     pub scroll: usize,
 }
 
-const MODS_NOTES: &[&str] = &[
-    "  表の記号             C: クライアント専用  ⚠: 必須依存が不足 (選択中は下に詳細)",
-    "コマンド",
-    "  :q :q! :qa :wq :x    終了",
-    "  :{数字} / :$         その行 / 最終行へ移動",
-    "  :e :e! :reload       再読込",
-    "  :filter all|update|disabled|notfound|deps|client   絞込",
-    "  :sort name|status|update|source                    並び順",
-    "  :d :delete           選択行を削除",
-    "  :update / :update all   選択行 / 更新可能な全 MOD を更新",
-    "  :export md|csv|json [パス]   表示中の行を書き出し (既定 ./mods-list.<拡張子>)",
-    "  :noh                 検索ハイライトを消す",
-    "  :h :help             このヘルプ",
-];
+const MODS_NOTES: usize = 12;
 
-const GLOBAL_COMMANDS: &[&str] = &[
-    "  :tab N / :tabn / :tabp      タブを移動 (:tabfirst :tablast)",
-    "  :keymaps / :messages        キー割り当ての一覧 / 最近のメッセージ",
-    "  :q / :q! / :wq / :x         終了 (設定に未保存の変更があると :q は拒否)",
-];
+const GLOBAL_COMMANDS: &[&str] = &["help.cmd_tab", "help.cmd_keymaps", "help.cmd_quit"];
 
 impl Shell {
     // ---------- 文脈 ----------
@@ -218,7 +201,7 @@ impl Shell {
     }
 
     pub fn tab_hint_text(&self) -> String {
-        expand_template("{k:tab.next}:次のタブ", |name, n| {
+        expand_template(&crate::t!("hint.tab_next"), |name, n| {
             self.km.hint_keys(&["global"], name, n)
         })
     }
@@ -255,7 +238,7 @@ impl Shell {
         let tab_hint = self.tab_hint_text();
         let showcmd = self.engine.showcmd();
         for id in [TabId::Mods, TabId::Plugins] {
-            let hint = self.expand_hint(MODS_HINT);
+            let hint = self.expand_hint(&crate::t!("hint.mods"));
             let help = if self.is_list_tab(id) && self.list_app(id).show_help {
                 Some(self.help_lines_for(id))
             } else {
@@ -280,20 +263,22 @@ impl Shell {
         let km = &self.km;
         let keys = |name: &str, n: usize| km.hint_keys(&chain, name, n);
         let mut out: Vec<String> = Vec::new();
-        out.push("タブ (全タブ共通)".into());
+        out.push(crate::t!("help.tabs_title"));
         out.push(format!(
-            "  {:<27} 次 / 前のタブ (3gt で 3 番目へ)",
+            "  {:<27} {}",
             format!(
                 "{} / {}",
                 or_dash(keys("tab.next", 1)),
                 or_dash(keys("tab.prev", 1))
-            )
+            ),
+            crate::t!("help.tab_next_prev")
         ));
         out.push(format!(
-            "  {:<27} ヘルプ",
-            format!(":h / {} / ?(概要のみ)", or_dash(keys("help", 1)))
+            "  {:<27} {}",
+            crate::t!("help.help_keys", key = or_dash(keys("help", 1))),
+            crate::t!("help.help")
         ));
-        out.extend(GLOBAL_COMMANDS.iter().map(|s| s.to_string()));
+        out.extend(GLOBAL_COMMANDS.iter().map(|id| crate::i18n::tr(id)));
         out.push(String::new());
         // 有効なキー割り当て
         let mut seen: Vec<&str> = Vec::new();
@@ -309,7 +294,7 @@ impl Shell {
             seen.push(d.name);
             if d.ctx != last_ctx {
                 last_ctx = d.ctx;
-                out.push(ctx_title(d.ctx).to_string());
+                out.push(crate::i18n::tr(&format!("ctx.{}", d.ctx)));
             }
             let ks = b
                 .iter()
@@ -330,16 +315,16 @@ impl Shell {
                     }
                     .into(),
                 );
-                out.extend(MODS_NOTES.iter().map(|s| s.to_string()));
+                out.extend((0..MODS_NOTES).map(|n| crate::i18n::tr(&format!("help.mods.{n}"))));
             }
             _ => {
                 if let Some(p) = self.pane_ref(id) {
-                    out.extend(p.help_lines().iter().map(|s| s.to_string()));
+                    out.extend(p.help_lines());
                 }
             }
         }
         out.push(String::new());
-        out.push("何かキーを押すと閉じます".into());
+        out.push(crate::t!("help.close"));
         out
     }
 
@@ -365,7 +350,7 @@ impl Shell {
         }
         lines.push(format!("<leader> = {}", self.km.leader.notation()));
         self.popup = Some(Popup {
-            title: format!(" キーマップ: {} ", id.label()),
+            title: crate::t!("popup.keymaps", tab = id.label()),
             lines,
             scroll: 0,
         });
@@ -375,42 +360,31 @@ impl Shell {
         let mut lines: Vec<String> = self
             .messages
             .iter()
-            .map(|(t, e)| format!("{}{t}", if *e { "[エラー] " } else { "" }))
+            .map(|(t, e)| {
+                format!(
+                    "{}{t}",
+                    if *e {
+                        crate::t!("popup.error_prefix")
+                    } else {
+                        String::new()
+                    }
+                )
+            })
             .collect();
         if lines.is_empty() {
-            lines.push("(メッセージはありません)".into());
+            lines.push(crate::t!("popup.no_messages"));
         }
         let scroll = lines.len().saturating_sub(1);
         self.popup = Some(Popup {
-            title: " メッセージ ".into(),
+            title: crate::t!("popup.messages"),
             lines,
             scroll,
         });
     }
 }
 
-pub const MODS_HINT: &str = "{k1:mods.toggle}:切替 {k1:visual.toggle}:範囲 {k1:mods.update}:更新 {k1:mods.filter_cycle}:絞込 {k1:mods.sort_cycle}:並び {k1:mods.preview}:詳細 {k1:search.forward}:検索 {k1:undo}:戻す {k1:mods.reload}:再読込 :h ヘルプ {k1:quit}:終了";
-
 fn or_dash(s: String) -> String {
     if s.is_empty() { "-".into() } else { s }
-}
-
-fn ctx_title(ctx: &str) -> &'static str {
-    match ctx {
-        "global" => "全般",
-        "normal" => "移動・検索",
-        "visual" => "範囲選択",
-        "overview" => "概要",
-        "mods" => "MOD / プラグイン",
-        "settings" => "設定",
-        "logs" => "ログ",
-        "worlds" => "ワールド",
-        "players" => "プレイヤー",
-        "config" => "コンフィグ",
-        "config.viewer" => "コンフィグ (ビューア)",
-        "server" => "サーバー",
-        _ => "その他",
-    }
 }
 
 /// `{k:name}` / `{k1:name}` を展開する。キーが無いときは続く `:ラベル` も取り除く。

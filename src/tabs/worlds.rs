@@ -225,29 +225,36 @@ impl WorldsTab {
                             .file_name()
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        out.info(format!("バックアップを作成しました: backups/{n}"));
+                        out.info(crate::i18n::tr_args(
+                            "worlds.backup_created_backups",
+                            &[("n", (n).to_string())],
+                        ));
                         self.section = Section::Backups;
                         self.cursors[1] = 0;
                     }
                     Err(OpError::Cancelled) => {
-                        out.info("バックアップを中止しました (作りかけのファイルは削除)")
+                        out.info(crate::t!("worlds.backup_cancelled_the_partial"))
                     }
-                    Err(e) => out.error(format!("バックアップに失敗しました: {e}")),
+                    Err(e) => out.error(crate::i18n::tr_args(
+                        "worlds.backup_failed",
+                        &[("e", (e).to_string())],
+                    )),
                 }
                 self.refresh(out);
             }
             WorldsMsg::RestoreDone(r) => {
                 self.busy = None;
                 match r {
-                    Ok(rep) => out.info(format!(
-                        "復元しました。元のワールドは {} に退避しています",
-                        rep.moved_aside.join(", ")
+                    Ok(rep) => out.info(crate::i18n::tr_args(
+                        "worlds.restored_the_original_world",
+                        &[("0", (rep.moved_aside.join(", ")).to_string())],
                     )),
                     Err(OpError::Cancelled) => {
-                        out.info("復元を中止しました (ワールドは変更していません)")
+                        out.info(crate::t!("worlds.restore_cancelled_the_world"))
                     }
-                    Err(e) => out.error(format!(
-                        "復元に失敗しました (現在のワールドはそのままです): {e}"
+                    Err(e) => out.error(crate::i18n::tr_args(
+                        "worlds.restore_failed_the_current",
+                        &[("e", (e).to_string())],
                     )),
                 }
                 self.refresh(out);
@@ -270,7 +277,7 @@ impl WorldsTab {
             stamp: now_stamp(),
             cancel,
         });
-        out.info("バックアップを開始しました (Esc で中止)");
+        out.info(crate::t!("worlds.backup_started_esc_to"));
     }
 
     /// `save-off` を送ったまま (終了時に `save-on` を送る必要があるか)。
@@ -294,14 +301,15 @@ impl WorldsTab {
         out.effects.push(ShellEffect::Send {
             lines: vec!["save-off".into(), "save-all flush".into()],
         });
-        out.info("自動保存を一時停止 (save-off) して、保存の完了を待っています… (Esc で中止)");
+        out.info(crate::t!("worlds.paused_autosave_save_off"));
     }
 
     fn begin_backup_after_save(&mut self, note: &str, out: &mut Out) {
         self.waiting = None;
         self.start_backup(out);
-        out.info(format!(
-            "{note}バックアップを開始しました (Esc で中止)。完了まで自動保存を一時停止します"
+        out.info(crate::i18n::tr_args(
+            "worlds.backup_started_esc_to_2",
+            &[("note", (note).to_string())],
         ));
     }
 
@@ -318,7 +326,7 @@ impl WorldsTab {
     pub fn on_command_failed(&mut self, out: &mut Out) {
         if self.waiting.take().is_some() {
             self.resume_saves(out);
-            out.error("コマンドを送れなかったため、バックアップを中止しました");
+            out.error(crate::t!("worlds.could_not_send_the"));
         }
     }
 
@@ -328,21 +336,20 @@ impl WorldsTab {
             .waiting
             .is_some_and(|t| t.elapsed() >= self.save_wait_cap)
         {
-            self.begin_backup_after_save("保存の完了を確認できないまま ", out);
+            self.begin_backup_after_save(&crate::t!("worlds.could_not_confirm_the"), out);
         }
     }
 
     fn request_backup(&mut self, out: &mut Out) {
         if self.busy.is_some() || self.waiting.is_some() {
-            out.error("実行中の処理があります");
+            out.error(crate::t!("worlds.an_operation_is_already"));
             return;
         }
         if out.running && out.sender.available() {
             self.begin_paused_backup(out);
         } else if out.running {
             self.confirm = Some(Confirm {
-                prompt: "サーバー起動中です。バックアップが不完全になる可能性があります。続けますか? (y/n)"
-                    .into(),
+                prompt: crate::t!("worlds.the_server_is_running"),
                 action: Action::Backup,
             });
         } else {
@@ -353,15 +360,15 @@ impl WorldsTab {
     fn cancel_op(&mut self, out: &mut Out) {
         if self.waiting.take().is_some() {
             self.resume_saves(out);
-            out.info("バックアップを中止しました (自動保存は再開します)");
+            out.info(crate::t!("worlds.backup_cancelled_autosave_resu"));
             return;
         }
         match &self.busy {
             Some(b) => {
                 b.cancel.store(true, Ordering::Relaxed);
-                out.info("中止しています…");
+                out.info(crate::t!("worlds.cancelling"));
             }
-            None => out.info("実行中の処理はありません"),
+            None => out.info(crate::t!("worlds.no_operation_is_running")),
         }
     }
 
@@ -370,18 +377,23 @@ impl WorldsTab {
             return;
         };
         if self.busy.is_some() {
-            out.error("実行中の処理があります");
+            out.error(crate::t!("worlds.an_operation_is_already"));
             return;
         }
         if out.running {
-            out.error("サーバー起動中 (推定) は復元できません。停止してから実行してください");
+            out.error(crate::t!("worlds.cannot_restore_while_the"));
             return;
         }
         let stamp = now_stamp();
         self.confirm = Some(Confirm {
-            prompt: format!(
-                "{} を {} の状態に戻します。現在のワールドは {}.before-restore-{stamp} に退避します。よろしいですか? (y/n)",
-                self.level, b.name, self.level
+            prompt: crate::i18n::tr_args(
+                "worlds.restore_to_the_state",
+                &[
+                    ("0", (self.level).to_string()),
+                    ("1", (b.name).to_string()),
+                    ("2", (self.level).to_string()),
+                    ("stamp", (stamp).to_string()),
+                ],
             ),
             action: Action::Restore {
                 backup: b.path,
@@ -395,11 +407,11 @@ impl WorldsTab {
             return;
         };
         if self.busy.is_some() {
-            out.error("実行中の処理があります");
+            out.error(crate::t!("worlds.an_operation_is_already"));
             return;
         }
         self.confirm = Some(Confirm {
-            prompt: "このバックアップを完全に削除します。よろしいですか? (y/n)".into(),
+            prompt: crate::t!("worlds.delete_this_backup_permanently"),
             action: Action::DeleteBackup(b.path.clone()),
         });
     }
@@ -409,14 +421,14 @@ impl WorldsTab {
             Action::Backup => self.start_backup(out),
             Action::DeleteBackup(p) => match delete_backup(&out.dir, &p) {
                 Ok(()) => {
-                    out.info("バックアップを削除しました");
+                    out.info(crate::t!("worlds.backup_deleted"));
                     self.refresh(out);
                 }
                 Err(e) => out.error(e),
             },
             Action::Restore { backup, stamp } => {
                 if out.running {
-                    out.error("サーバー起動中 (推定) は復元できません");
+                    out.error(crate::t!("worlds.cannot_restore_while_the_2"));
                     return;
                 }
                 self.op += 1;
@@ -434,7 +446,7 @@ impl WorldsTab {
                     stamp,
                     cancel,
                 });
-                out.info("復元を開始しました (Esc で中止。入れ替えの途中では中止できません)");
+                out.info(crate::t!("worlds.restore_started_esc_to"));
             }
         }
     }
@@ -445,10 +457,20 @@ impl WorldsTab {
         };
         match toggle_datapack(&out.dir, &self.level, &p) {
             Ok(()) => {
-                out.info(format!(
-                    "{} を{}にしました (再起動か /reload で反映)",
-                    p.name,
-                    if p.enabled { "無効" } else { "有効" }
+                out.info(crate::i18n::tr_args(
+                    "worlds.applies_after_a_restart",
+                    &[
+                        ("0", (p.name).to_string()),
+                        (
+                            "1",
+                            (if p.enabled {
+                                crate::t!("app.disabled")
+                            } else {
+                                crate::t!("app.enabled")
+                            })
+                            .to_string(),
+                        ),
+                    ],
                 ));
                 let name = p.name.clone();
                 self.packs = crate::server::worlds::list_datapacks(&out.dir, &self.level);
@@ -478,7 +500,7 @@ impl Pane for WorldsTab {
             if matches!(key.code, KeyCode::Char('y' | 'Y')) {
                 self.run_confirmed(c, out);
             } else {
-                out.info("キャンセルしました");
+                out.info(crate::t!("app.cancelled"));
             }
             return;
         }
@@ -501,7 +523,7 @@ impl Pane for WorldsTab {
             KeyCode::Char('b') if !ctrl => self.request_backup(out),
             KeyCode::Char('r') if !ctrl => {
                 self.refresh(out);
-                out.info("再読み込みします");
+                out.info(crate::t!("overview.reloading"));
             }
             KeyCode::Char('R') if s == Section::Backups => self.request_restore(out),
             KeyCode::Char('d') if s == Section::Backups && !ctrl => {
@@ -544,9 +566,9 @@ impl Pane for WorldsTab {
             return c.prompt.clone();
         }
         match self.section {
-            Section::Worlds => "{k1:worlds.backup}:バックアップ {k1:worlds.section_prev}{k1:worlds.section_next}:セクション {k1:worlds.reload}:再読込 :q 終了".into(),
-            Section::Backups => "{k1:worlds.backup}:バックアップ {k1:worlds.restore}:復元 {k1:worlds.delete_backup}:削除 {k1:worlds.section_prev}{k1:worlds.section_next}:セクション {k1:cancel}:中止".into(),
-            Section::Datapacks => "{k1:worlds.toggle_pack}:有効/無効 {k1:worlds.backup}:バックアップ {k1:worlds.section_prev}{k1:worlds.section_next}:セクション".into(),
+            Section::Worlds => crate::t!("worlds.backup_section_reload_q"),
+            Section::Backups => crate::t!("worlds.backup_restore_delete_section"),
+            Section::Datapacks => crate::t!("worlds.enable_disable_backup_section"),
         }
     }
 
@@ -559,15 +581,15 @@ impl Pane for WorldsTab {
         }
     }
 
-    fn help_lines(&self) -> &'static [&'static str] {
-        &[
-            "ワールドタブ",
-            "  :backup              ワールドのバックアップを作成 (backups/<level>-<UTC時刻>.zip。session.lock は除く)",
-            "  :backup cancel       バックアップ・復元を中止 (作りかけのファイルは削除)",
-            "  起動中でコマンドを送れるとき: save-off → save-all flush → (保存完了を待つ) → バックアップ → 必ず save-on",
-            "  復元: 起動中 (推定) は拒否。現在のワールドは <level>.before-restore-<時刻> へ退避 (削除しません)",
-            "  データパックの有効/無効: datapacks ⇔ datapacks.disabled。再起動か /reload で反映",
-            "  時刻は UTC です",
+    fn help_lines(&self) -> Vec<String> {
+        vec![
+            crate::t!("worlds.worlds_tab"),
+            crate::t!("worlds.backup_back_up_the"),
+            crate::t!("worlds.backup_cancel_abort_a"),
+            crate::t!("worlds.while_running_with_a"),
+            crate::t!("worlds.restore_refused_while_running"),
+            crate::t!("worlds.datapack_on_off_datapacks"),
+            crate::t!("worlds.times_are_utc"),
         ]
     }
 
@@ -595,19 +617,27 @@ impl Pane for WorldsTab {
         let mut lines = Vec::new();
         for (i, w) in self.worlds.iter().enumerate() {
             let size = match &self.sizes {
-                None => "計算中…".to_string(),
+                None => crate::t!("overview.calculating").to_string(),
                 Some(m) => m.get(&w.dir_name).map(|n| fmt_size(*n)).unwrap_or_default(),
             };
             let (name, ver, played) = match &w.level {
                 Some(l) => (
-                    l.level_name.clone().unwrap_or_else(|| "不明".into()),
-                    l.version.clone().unwrap_or_else(|| "不明".into()),
+                    l.level_name
+                        .clone()
+                        .unwrap_or_else(|| crate::t!("overview.unknown")),
+                    l.version
+                        .clone()
+                        .unwrap_or_else(|| crate::t!("overview.unknown")),
                     l.last_played_ms
                         .filter(|ms| *ms > 0)
                         .map(|ms| format!("{} UTC", fmt_utc((ms / 1000) as u64)))
-                        .unwrap_or_else(|| "不明".into()),
+                        .unwrap_or_else(|| crate::t!("overview.unknown")),
                 ),
-                None => ("不明".into(), "不明".into(), "不明".into()),
+                None => (
+                    crate::t!("overview.unknown"),
+                    crate::t!("overview.unknown"),
+                    crate::t!("overview.unknown"),
+                ),
             };
             let line = format!(
                 "{}{:<18} 名前:{:<14} 版:{:<10} 最終プレイ:{:<21} {}",
@@ -627,7 +657,10 @@ impl Pane for WorldsTab {
         }
         if lines.is_empty() {
             lines.push(Line::from(Span::styled(
-                format!("ワールドフォルダ ({}) がありません", self.level),
+                crate::i18n::tr_args(
+                    "worlds.world_folder_does_not",
+                    &[("0", (self.level).to_string())],
+                ),
                 dim,
             )));
         }
@@ -642,7 +675,7 @@ impl Pane for WorldsTab {
         f.render_widget(
             Paragraph::new(lines).block(
                 Block::bordered()
-                    .title(" ワールド (* = level-name) ")
+                    .title(crate::t!("worlds.worlds_level_name"))
                     .border_style(active(Section::Worlds)),
             ),
             wa,
@@ -650,27 +683,33 @@ impl Pane for WorldsTab {
 
         // バックアップ
         let title = match &self.busy {
-            _ if self.waiting.is_some() => " 保存の完了を待っています… (Esc で中止) ".to_string(),
+            _ if self.waiting.is_some() => crate::t!("worlds.waiting_for_the_save").to_string(),
             Some(b) => {
                 let p = b.progress;
-                format!(
-                    " {} {}/{} ファイル {}/{} (Esc で中止) ",
-                    if b.kind == BusyKind::Backup {
-                        "バックアップ作成中"
-                    } else {
-                        "復元中"
-                    },
-                    p.files,
-                    p.total_files,
-                    fmt_size(p.bytes),
-                    fmt_size(p.total_bytes)
-                ) + if self.saves_paused {
-                    "[自動保存を一時停止中] "
+                crate::i18n::tr_args(
+                    "worlds.files_esc_to_cancel",
+                    &[
+                        (
+                            "0",
+                            (if b.kind == BusyKind::Backup {
+                                crate::t!("worlds.creating_backup")
+                            } else {
+                                crate::t!("worlds.restoring")
+                            })
+                            .to_string(),
+                        ),
+                        ("1", (p.files).to_string()),
+                        ("2", (p.total_files).to_string()),
+                        ("3", (fmt_size(p.bytes)).to_string()),
+                        ("4", (fmt_size(p.total_bytes)).to_string()),
+                    ],
+                ) + &if self.saves_paused {
+                    crate::t!("worlds.autosave_paused")
                 } else {
-                    ""
+                    String::new()
                 }
             }
-            None => " バックアップ (backups/, 時刻は UTC) ".to_string(),
+            None => crate::t!("worlds.backups_backups_times_are").to_string(),
         };
         let rows = (ba.height as usize).saturating_sub(2).max(1);
         self.tops[1] = scroll_into_view(self.tops[1], self.cursors[1], rows, self.backups.len());
@@ -697,7 +736,7 @@ impl Pane for WorldsTab {
             .collect();
         if lines.is_empty() {
             lines.push(Line::from(Span::styled(
-                "  バックアップはありません (b で作成)",
+                crate::t!("worlds.no_backups_b_to"),
                 dim,
             )));
         }
@@ -722,7 +761,11 @@ impl Pane for WorldsTab {
             .map(|(i, p)| {
                 let t = format!(
                     "  [{}] {}{}",
-                    if p.enabled { "有効" } else { "無効" },
+                    if p.enabled {
+                        crate::t!("app.enabled")
+                    } else {
+                        crate::t!("app.disabled")
+                    },
                     p.name,
                     p.description
                         .as_ref()
@@ -737,14 +780,17 @@ impl Pane for WorldsTab {
             })
             .collect();
         if lines.is_empty() {
-            lines.push(Line::from(Span::styled("  データパックはありません", dim)));
+            lines.push(Line::from(Span::styled(
+                crate::t!("worlds.no_datapacks"),
+                dim,
+            )));
         }
         f.render_widget(
             Paragraph::new(lines).block(
                 Block::bordered()
-                    .title(format!(
-                        " データパック ({}/datapacks, Space で切替) ",
-                        self.level
+                    .title(crate::i18n::tr_args(
+                        "worlds.datapacks_datapacks_space_to",
+                        &[("0", (self.level).to_string())],
                     ))
                     .border_style(active(Section::Datapacks)),
             ),
