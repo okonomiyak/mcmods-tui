@@ -938,8 +938,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "server.start_stop_input_search",
-        "{k1:server.start}:起動 {k1:server.stop}:停止 {k1:server.input}:入力 {k1:search.forward}:検索 {k1:cursor.bottom}:追従 :stop :kill :restart :startcmd :h ヘルプ",
-        "{k1:server.start}:start {k1:server.stop}:stop {k1:server.input}:input {k1:search.forward}:search {k1:cursor.bottom}:follow :stop :kill :restart :startcmd :h help",
+        "{k1:server.start}:起動 {k1:server.stop}:停止 {k1:server.input}:入力 {k1:logs.upload}:mclo.gs {k1:search.forward}:検索 {k1:cursor.bottom}:追従 :stop :kill :restart :startcmd :h ヘルプ",
+        "{k1:server.start}:start {k1:server.stop}:stop {k1:server.input}:input {k1:logs.upload}:upload {k1:search.forward}:search {k1:cursor.bottom}:follow :stop :kill :restart :startcmd :h help",
     ),
     (
         "server.server_tab_start_stop",
