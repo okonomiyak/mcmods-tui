@@ -260,6 +260,7 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `:kill` | 強制終了 (`強制終了します。ワールドが破損する可能性があります。よろしいですか? (y/n)`) |
 | `:restart` | 停止し、**正常終了 (終了コード 0)** したら起動 (異常終了なら再起動しません) |
 | `:startcmd` | 起動コマンドと、その決まり方 (設定ファイル / 自動判定) を表示 |
+| `U` / `:upload` | コンソールの内容を mclo.gs にアップロード (確認あり。[詳細](#mclogs-へのアップロード)) |
 | `i` | コマンド入力 (vim の insert)。`Enter` で送信 (入力モードは続く)、`Esc` で戻る、`↑` `↓` で履歴 (起動中のみ。履歴は今回のセッション内) |
 | `j` `k` `gg` `G` `Ctrl-d` `Ctrl-u` | 移動。`G` は末尾へ移動して追従を再開 (上へ動くと追従停止) |
 | `/` `?` `n` `N` / `zh` `zl` / `:clear` | 検索 / 横スクロール / 画面を消す |
@@ -326,7 +327,7 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 ログを [mclo.gs](https://mclo.gs/) にアップロードして、URL で共有できます。
 
 - ログタブで `U` (または `:upload`): いま表示しているファイル (`latest.log`、古い `.log` / `.log.gz` は展開して、クラッシュレポートも) を送ります。
-- サーバータブで `:upload`: コンソールの内容を (ANSI の色を除いて) 送ります。
+- サーバータブで `U` (または `:upload`): コンソールの内容を (ANSI の色を除いて) 送ります。
 - 送る前に必ず確認が出ます。例: `latest.log (1,234行, 210 KB) を mclo.gs に公開アップロードします。URL を知っている人は誰でも閲覧できます (IP アドレス等は自動で伏せられます)。よろしいですか? (y/n)`
 - 10 MiB または 25,000 行を超えるときは、**最後の行**から入る分だけを送り、先頭に `[mcsrv-tui] truncated: showing last N of M lines` の 1 行を付けます (確認の文にも書かれます)。
 - 通信はバックグラウンドで行い (`アップロード中…`)、UI は止まりません。成功すると URL をメッセージ行に表示し、OSC 52 でクリップボードにコピーします (対応していない端末では何も起きません)。
@@ -676,6 +677,7 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
   server.start             S                      起動
   server.stop              X                      停止 (確認あり)
   server.input             i                      コマンド入力
+  logs.upload              U                      コンソールの内容を mclo.gs にアップロード (確認あり)
   scroll.left              zh                     横スクロール (左)
   scroll.right             zl                     横スクロール (右)
   scroll.left_cols         <Left>                 左へ 8 桁スクロール

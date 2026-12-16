@@ -785,6 +785,13 @@ pub const ACTIONS: &[ActionDef] = &[
     ),
     a(
         "server",
+        "logs.upload",
+        &["U"],
+        "コンソールの内容を mclo.gs にアップロード (確認あり)",
+        "Upload the console output to mclo.gs (asks first)",
+    ),
+    a(
+        "server",
         "scroll.left",
         &["zh"],
         "横スクロール (左)",
