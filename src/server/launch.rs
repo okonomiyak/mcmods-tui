@@ -26,6 +26,27 @@ pub struct LaunchConfig {
     pub jvm_args: Vec<String>,
     pub stop_timeout_secs: Option<u64>,
     pub stop_command: Option<String>,
+    /// systemd で動かしているときのユニット名 (例: `minecraft.service`)。
+    pub systemd_unit: Option<String>,
+    /// `system` (既定) か `user` (`systemctl --user`)。
+    pub systemd_scope: Option<String>,
+    /// true なら `sudo -n systemctl ...` で実行する (パスワードは聞かない)。
+    #[serde(default)]
+    pub systemd_sudo: bool,
+    /// コンソールの表示元: `log` (既定) か `journal`。
+    pub console: Option<String>,
+    /// コマンドの送り先の FIFO (`StandardInput=file:` など)。
+    pub stdin_fifo: Option<String>,
+    pub systemctl_path: Option<String>,
+    pub journalctl_path: Option<String>,
+    /// 外部から見たサーバーのアドレス (`host` または `host:port`)。
+    pub public_address: Option<String>,
+    /// `mcstatus` (既定) か `mcsrvstat`。
+    pub status_api: Option<String>,
+    /// 状態確認 API のベース URL (テスト・自前ミラー用)。
+    pub status_api_base: Option<String>,
+    /// 公開 IP の問い合わせ先 (既定 https://api.ipify.org)。
+    pub ip_api: Option<String>,
 }
 
 impl LaunchConfig {

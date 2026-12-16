@@ -137,6 +137,7 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `r` | 再読込 (サイズ・起動状態も再計算) |
 | `j` `k` `Ctrl-d` `Ctrl-u` `G` | スクロール (画面が狭いとき) |
 | `:eula` | EULA に同意 |
+| `P` / `:ping [addr]` | 外部からの疎通確認 (公開 API に問い合わせ) |
 
 ## 設定タブ (server.properties)
 
@@ -294,6 +295,131 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 - 概要タブの起動状態は、自分で起動したときは `起動中 (このTUIから起動, PID n, 稼働 hh:mm:ss)` と確実な表示になります。
   `java -version` を (起動時に 1 回) 実行して Java のバージョンを概要とコンソールに表示し、MC のバージョンに対して古ければ警告します
   (MC 1.20.5 以降と 26.x は Java 21 以上、1.18〜1.20.4 は 17 以上、1.17 は 16 以上、それ以前は 8 以上)。
+
+## systemd で動かすサーバー
+
+サーバーを systemd のユニットで動かしているときも、サーバータブから操作できます。
+`mcsrv-tui.toml` にユニットを書くと、`S` / `X` / `:restart` / `:kill` が `systemctl` で実行されます。
+
+```toml
+systemd_unit  = "minecraft.service"   # 必須。これを書くと systemd 管理として扱う
+systemd_scope = "system"              # "system" (既定) か "user" (systemctl --user)
+systemd_sudo  = false                 # true なら `sudo -n systemctl ...` で実行 (パスワードは聞かない)
+console       = "log"                 # "log" (既定: logs/latest.log) か "journal" (journalctl -u <unit> -f -n 200 -o cat)
+stdin_fifo    = "/run/minecraft/stdin" # 任意。FIFO ならここへコマンドを書く
+# systemctl_path = "/usr/bin/systemctl"  # 任意。環境変数 MCSRV_SYSTEMCTL / MCSRV_JOURNALCTL でも指定可
+# journalctl_path = "/usr/bin/journalctl"
+```
+
+- **動作**: `S` は `systemctl start`、`X` (y/n の確認あり) と `:stop` は `systemctl stop`、`:restart` は `systemctl restart`、
+  `:kill` (y/n の確認あり) は `systemctl kill -s SIGKILL` です。バックグラウンドで実行し、`停止中… systemctl stop minecraft.service` のように進行を出し、
+  成功または stderr をメッセージに出します。**RCON の `stop` は送りません** (`Restart=always` / `on-failure` だと systemd が再起動してしまうため)。
+  `systemctl stop` で止めるので、`Restart=` があっても自動では再起動されません。
+- **終了**: TUI を終了しても systemd のサーバーは止めません (確認も出ません)。
+- **状態**: 数秒ごとに `systemctl show` (ActiveState / SubState / MainPID / ActiveEnterTimestamp / NRestarts / Result / Restart) を実行し、
+  概要タブに `起動中 (systemd: minecraft.service, PID n, 稼働 hh:mm:ss)` や 起動処理中 / 停止処理中 / 失敗 (Result) を表示します。
+  サーバータブの上部にもユニット名と状態が出ます。
+- **自動検出** (Linux のみ): `systemd_unit` を書いていなくても、サーバーが動いていれば、cwd がサーバーフォルダの (またはサーバーポートを待ち受けている) プロセスの
+  `/proc/<pid>/cgroup` からユニットを探します (`system.slice/X.service` または `user@UID.service/.../X.service` → user scope)。
+  見つかると概要タブに「自動検出」と出て、`systemd_unit` を書いて固定するよう案内します (固定すると**停止中でも** `S` で起動できます)。
+- **権限**: TUI の中でパスワードは聞きません。次のどれかにしてください。
+  - サーバー用ユーザーで TUI を起動する: `sudo -u minecraft mcsrv-tui /srv/minecraft` (user scope ならこれが自然です)。
+  - `systemd_sudo = true` にして、sudoers で該当する `systemctl` だけパスワードなしを許可する。例 (`visudo -f /etc/sudoers.d/mcsrv-tui`):
+    ```
+    alice ALL=(root) NOPASSWD: /usr/bin/systemctl --no-ask-password start minecraft.service, \
+        /usr/bin/systemctl --no-ask-password stop minecraft.service, \
+        /usr/bin/systemctl --no-ask-password restart minecraft.service, \
+        /usr/bin/systemctl --no-ask-password kill -s SIGKILL minecraft.service
+    ```
+    実際に実行されるのは `sudo -n systemctl --no-ask-password start minecraft.service` の形なので、引数もこの形で許可します
+    (`alice` は TUI を起動するユーザー、パスは `command -v systemctl` で確認)。状態の取得 (`systemctl show`) は権限が要らないので sudo を通しません。
+  - または polkit のルールで、そのユニットの `org.freedesktop.systemd1.manage-units` を許可する。
+  「a password is required」のようなエラーのときは、この方法を案内するメッセージを出します。
+- **コンソール**: `console = "journal"` なら `journalctl` で追います (user scope は `--user`)。journalctl が使えない (権限がない、`systemd-journal` グループに入っていない等) ときは
+  メッセージを出して `logs/latest.log` の追従に戻ります。
+- **コマンドの送信** (`i`): `stdin_fifo` が FIFO ならそこへ 1 行ずつ書きます (開くときにブロックしません。読み手がいないときはエラーメッセージ)。
+  無ければ RCON (`enable-rcon=true`)。送り先はタブ上部に `送信先: FIFO / RCON / なし` と出ます。
+- systemd が無い環境 (macOS / Windows) や `systemd_unit` 未設定では何も変わりません。`systemd_unit` を書いたのに `systemctl` が無いときはエラーを表示します。
+
+ユニットの例:
+
+```ini
+# /etc/systemd/system/minecraft.service
+[Unit]
+Description=Minecraft server
+After=network.target
+
+[Service]
+User=minecraft
+WorkingDirectory=/srv/minecraft
+ExecStart=/usr/bin/java -Xmx4G -jar server.jar nogui
+Restart=on-failure
+# `systemctl stop` は SIGTERM を送り、サーバーはワールドを保存して終了します (終了コード 143 を成功扱いにする)
+SuccessExitStatus=143
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**FIFO でコマンドを送る場合 (任意)**: RCON を使わずに標準入力へ送りたいときは、`.socket` ユニットに FIFO を作らせて
+サービスの標準入力に繋ぎます。FIFO は systemd が開いたままにするので、サーバーの再起動中も書き込みがブロックしません。
+
+```ini
+# /etc/systemd/system/minecraft.socket
+[Unit]
+PartOf=minecraft.service
+
+[Socket]
+ListenFIFO=/run/minecraft.stdin
+SocketUser=minecraft
+SocketGroup=minecraft
+SocketMode=0660
+RemoveOnStop=true
+```
+
+`minecraft.service` には次を足します (`StandardInput=socket` にすると出力も既定でソケットへ行くので、出力先を journal に戻します)。
+
+```ini
+[Unit]
+Requires=minecraft.socket
+After=minecraft.socket
+
+[Service]
+Sockets=minecraft.socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+```
+
+`mcsrv-tui.toml` には `stdin_fifo = "/run/minecraft.stdin"` と書きます
+(TUI を起動するユーザーが `minecraft` グループに入っている必要があります)。上の構成は実機では確認していないので、うまくいかないときは RCON を使ってください。
+
+## 外部からの疎通確認 (`:ping`)
+
+インターネット側から接続できるかを、公開 API (既定: [mcstatus.io](https://mcstatus.io)) に調べてもらいます。
+概要タブの `P` か、どのタブからでも `:ping [アドレス[:ポート]]`。**自動では実行しません** (押したときだけ)。
+
+```toml
+public_address = "mc.example.com"        # または "mc.example.com:25566"
+status_api     = "mcstatus"              # "mcstatus" (既定) か "mcsrvstat" (mcsrvstat.us v3)
+# status_api_base = "https://..."        # API の基準 URL を変える (テスト・ミラー用)
+# ip_api = "https://api.ipify.org"       # 公開 IP の問い合わせ先
+```
+
+- **アドレスの決め方**: `:ping <addr>` > `public_address` > 自動 (`https://api.ipify.org` で公開 IP を調べ、`server.properties` の `server-port` を付ける)。
+  自動判定は CGNAT や VPN の内側だと実際と違うので、結果に「自動判定」と出し、`public_address` に固定するよう案内します。
+  Lua からは `mcsrv.set_option("mcstatus_api" | "mcsrvstat_api" | "ip_api", url)` でも基準 URL を変えられます (toml が優先)。
+- **ローカルの確認**: 同時に `127.0.0.1` (`server-ip` があればそれ) の `server-port` へ Minecraft の Server List Ping (ハンドシェイク + ステータス) を行い、
+  バージョン・人数・往復時間を表示して外部の結果と比べます。
+- **表示**: 概要タブの「疎通確認」セクションとメッセージ行に、外部から接続可 / 不可、アドレスと解決された IP、バージョン、人数、MOTD、
+  API の取得時刻とキャッシュの期限 (どちらの API も約 1 分キャッシュします)、確認時刻、ローカルの結果を出します。
+- **原因のヒント**: 外部から不可でローカルが可なら、ポート開放 (ルーター)、ファイアウォール (`ufw allow 25565/tcp`、`firewall-cmd --permanent --add-port=25565/tcp`)、
+  `server-ip` が `127.0.0.1` に限られていないか、CGNAT (公開 IP がルーターの WAN IP と違う)、SRV レコードのポート違いを案内します。
+  ローカルも不可なら、サーバーが起動していないかポート違いです。
+- `--offline` では実行しません (メッセージで断ります)。
+- **プライバシー**: 確認のたびに、調べるアドレス (公開 IP またはホスト名とポート) が選んだ外部サービス (mcstatus.io / mcsrvstat.us) に送られます。
+  自動判定のときは公開 IP を調べるために api.ipify.org にも接続します。ほかには何も送りません。
 
 ## コンフィグタブ
 
@@ -567,6 +693,7 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
 | `mcsrv.tab(name_or_index)` | タブを切り替える |
 | `mcsrv.set_option("mclogs_api", url)` | mclo.gs の API の基準 URL (既定 `https://api.mclo.gs`) |
 | `mcsrv.set_option("modrinth_api", url)` | Modrinth の API の基準 URL (既定 `https://api.modrinth.com`) |
+| `mcsrv.set_option("mcstatus_api" / "mcsrvstat_api" / "ip_api", url)` | 疎通確認の API の基準 URL (既定 `https://api.mcstatus.io` / `https://api.mcsrvstat.us` / `https://api.ipify.org`) |
 
 キーは Vim 風に書きます: `a` `G` `gg` `dd` `<C-d>` `<S-Tab>` `<Space>` `<CR>` `<Esc>` `<F1>` `<Up>` `<leader>` など。複数キーの割り当て (`gg` `<leader>x` `<C-w>h`) は、入力途中のキーが画面右下 (showcmd) に出ます。同じ文字列が割り当ての先頭にも途中にもなるとき (`g` と `gg`) は、次のキーが来た時点で決まります (タイムアウトはありません)。`Esc` で途中の入力を取り消せます。数字の前置 (`5j`, `3gt`) は共通で、アクションに渡されます。
 

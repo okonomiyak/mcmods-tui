@@ -442,6 +442,13 @@ pub const ACTIONS: &[ActionDef] = &[
     ),
     // overview
     a("overview", "overview.reload", &["r"], "再読込", "Reload"),
+    a(
+        "overview",
+        "overview.ping",
+        &["P"],
+        "外部からの疎通確認",
+        "Check reachability from outside",
+    ),
     // mods / plugins
     a(
         "mods",

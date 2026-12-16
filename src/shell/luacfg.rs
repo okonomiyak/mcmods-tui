@@ -65,6 +65,9 @@ impl Shell {
                 .get("mclogs_api")
                 .cloned()
                 .unwrap_or_else(|| crate::mclogs::DEFAULT_API.to_string());
+            self.sd.lua_mcstatus = sh.options.get("mcstatus_api").cloned();
+            self.sd.lua_mcsrvstat = sh.options.get("mcsrvstat_api").cloned();
+            self.sd.lua_ip = sh.options.get("ip_api").cloned();
             (sh.lang.clone(), std::mem::take(&mut sh.errors))
         };
         crate::i18n::install(lang.clone());

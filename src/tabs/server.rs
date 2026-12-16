@@ -15,11 +15,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::logview::lstyle;
-use super::{DrawCtx, Out, Pane, Sender, ShellEffect, nav, scroll_into_view};
+use super::{DrawCtx, Out, Pane, SdOut, Sender, ShellEffect, nav, scroll_into_view};
 use crate::server::ServerInfo;
 use crate::server::launch::{Launch, java_warning, resolve};
 use crate::server::logs::{Classifier, FollowState, Loaded, Poll};
 use crate::server::overview::{Eula, accept_eula, latest_crash, probe_status, read_eula};
+use crate::server::systemd::Verb;
 
 pub const CONSOLE_CAP: usize = 20_000;
 pub const EULA_PROMPT: &str = "EULA (https://aka.ms/MinecraftEULA) に同意して起動しますか? (y/n)";
@@ -67,6 +68,31 @@ pub enum ServerMsg {
         generation: u64,
         poll: Poll,
     },
+    /// `systemctl show` の結果。
+    SdStatus {
+        op: u64,
+        result: Result<crate::server::systemd::UnitStatus, String>,
+    },
+    /// `systemctl start/stop/restart/kill` の結果。
+    SdDone {
+        op: u64,
+        verb: crate::server::systemd::Verb,
+        result: Result<(), String>,
+    },
+    /// ユニットの自動検出の結果。
+    SdDetected(Option<(String, crate::server::systemd::Scope)>),
+    /// `journalctl -f` の 1 行。
+    Journal {
+        generation: u64,
+        text: String,
+    },
+    /// `journalctl -f` が終わった (失敗なら理由)。
+    JournalEnded {
+        generation: u64,
+        result: Result<(), String>,
+    },
+    /// 疎通確認の結果。
+    Ping(Box<crate::server::status::PingResult>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +166,12 @@ pub struct ServerTab {
     tail_gen: u64,
     tail_state: Option<FollowState>,
     tail_inflight: bool,
+    /// ログの代わりに `journalctl -f` で追っている。
+    journal: bool,
+    /// journalctl が失敗したので、この間はログを追う。
+    journal_failed: bool,
+    /// 実行中の systemctl 操作 (動詞, 表示用のコマンド)。
+    sd_busy: Option<(crate::server::systemd::Verb, String)>,
 }
 
 impl Default for ServerTab {
@@ -311,6 +343,9 @@ impl ServerTab {
             tail_gen: 0,
             tail_state: None,
             tail_inflight: false,
+            journal: false,
+            journal_failed: false,
+            sd_busy: None,
         }
     }
 
@@ -450,6 +485,10 @@ impl ServerTab {
             out.error(crate::t!("server.already_running"));
             return;
         }
+        if let Some(sd) = out.sd.clone() {
+            self.sd_start(&sd, out);
+            return;
+        }
         self.resolve_launch();
         let l = match self.launch.clone() {
             Some(Ok(l)) => l,
@@ -471,6 +510,46 @@ impl ServerTab {
             return;
         }
         self.do_start(l, out);
+    }
+
+    /// systemd のユニットを `systemctl start` で起動する。
+    fn sd_start(&mut self, sd: &SdOut, out: &mut Out) {
+        if read_eula(&self.dir) != Eula::Accepted {
+            self.confirm = Some(Confirm::Eula);
+            return;
+        }
+        if out.running {
+            out.error(crate::t!("server.the_server_seems_to"));
+            return;
+        }
+        self.sd_action(sd, Verb::Start, out);
+    }
+
+    /// `systemctl <verb> <unit>` をバックグラウンドで実行する。
+    fn sd_action(&mut self, sd: &SdOut, verb: Verb, out: &mut Out) {
+        if let Some((_, disp)) = &self.sd_busy {
+            out.error(crate::t!("sd.busy", cmd = disp.as_str()));
+            return;
+        }
+        let disp = sd.spec.display(verb);
+        self.sd_busy = Some((verb, disp.clone()));
+        let mut msg = crate::t!(&format!("sd.progress.{}", verb.word()), cmd = disp.as_str());
+        if matches!(verb, Verb::Stop | Verb::Restart)
+            && matches!(
+                sd.restart.as_str(),
+                "always" | "on-failure" | "on-success" | "on-abnormal" | "on-abort"
+            )
+        {
+            msg.push(' ');
+            msg.push_str(&crate::t!("sd.restart_policy", r = sd.restart.as_str()));
+        }
+        self.push_sys(&msg);
+        out.info(msg);
+        out.effects.push(ShellEffect::Systemctl {
+            op: 0,
+            spec: sd.spec.clone(),
+            verb,
+        });
     }
 
     fn do_start(&mut self, l: Launch, out: &mut Out) {
@@ -530,7 +609,9 @@ impl ServerTab {
     }
 
     fn request_kill(&mut self, out: &mut Out) {
-        if self.child.is_none() {
+        if self.child.is_none() && out.sd.is_some() {
+            self.confirm = Some(Confirm::Kill);
+        } else if self.child.is_none() {
             out.error(crate::t!("server.no_server_was_started"));
         } else {
             self.confirm = Some(Confirm::Kill);
@@ -639,6 +720,52 @@ impl ServerTab {
                 }
             },
             ServerMsg::Java(r) => self.java = Some(r),
+            ServerMsg::SdStatus { .. } | ServerMsg::SdDetected(_) | ServerMsg::Ping(_) => {}
+            ServerMsg::SdDone { result, .. } => {
+                let disp = self
+                    .sd_busy
+                    .take()
+                    .map(|(_, d)| d)
+                    .unwrap_or_else(|| "systemctl".into());
+                match result {
+                    Ok(()) => {
+                        let m = crate::t!("sd.done", cmd = disp.as_str());
+                        self.push_sys(&m);
+                        out.info(m);
+                    }
+                    Err(e) => {
+                        let m = crate::t!("sd.failed", cmd = disp.as_str(), e = e.as_str());
+                        self.push_plain(&format!("--- {m} ---"), Style::new().fg(Color::Red));
+                        out.error(m);
+                    }
+                }
+            }
+            ServerMsg::Journal { generation, text } => {
+                if generation == self.tail_gen && self.tail_active && self.journal {
+                    self.push_output(&text);
+                }
+            }
+            ServerMsg::JournalEnded { generation, result } => {
+                if generation != self.tail_gen || !self.tail_active || !self.journal {
+                    return;
+                }
+                self.journal = false;
+                match result {
+                    Ok(()) => self.push_sys(&crate::t!("sd.journal_ended")),
+                    Err(e) => {
+                        self.journal_failed = true;
+                        let m = crate::t!("sd.journal_fallback", e = e.as_str());
+                        self.push_plain(&m, Style::new().fg(Color::Red));
+                        out.error(m);
+                        self.tail_gen += 1;
+                        self.tail_state = None;
+                        out.effects.push(ShellEffect::TailLoad {
+                            generation: self.tail_gen,
+                            path: self.dir.join("logs").join("latest.log"),
+                        });
+                    }
+                }
+            }
             ServerMsg::TailLoaded { generation, result } => {
                 if generation != self.tail_gen || !self.tail_active {
                     return;
@@ -710,11 +837,32 @@ impl ServerTab {
             self.tail_inflight = false;
             self.tail_state = None;
             self.push_sys(&crate::t!("server.running_in_another_process"));
-            out.effects.push(ShellEffect::TailLoad {
-                generation: self.tail_gen,
-                path: self.dir.join("logs").join("latest.log"),
-            });
+            match out
+                .sd
+                .as_ref()
+                .filter(|s| s.journal && !self.journal_failed)
+            {
+                Some(sd) => {
+                    self.journal = true;
+                    self.push_sys(&crate::t!(
+                        "sd.following_journal",
+                        unit = sd.spec.unit.as_str()
+                    ));
+                    out.effects.push(ShellEffect::JournalStart {
+                        generation: self.tail_gen,
+                        spec: sd.spec.clone(),
+                    });
+                }
+                None => out.effects.push(ShellEffect::TailLoad {
+                    generation: self.tail_gen,
+                    path: self.dir.join("logs").join("latest.log"),
+                }),
+            }
         } else if !external && self.tail_active {
+            if std::mem::take(&mut self.journal) {
+                out.effects.push(ShellEffect::JournalStop);
+            }
+            self.journal_failed = false;
             self.tail_active = false;
             self.tail_gen += 1;
             self.tail_state = None;
@@ -722,6 +870,7 @@ impl ServerTab {
             self.push_sys(&crate::t!("server.stopped_following_the_log"));
         } else if self.tail_active
             && active
+            && !self.journal
             && !self.tail_inflight
             && let Some(st) = self.tail_state.clone()
         {
@@ -746,7 +895,7 @@ impl ServerTab {
         }
         match out.sender {
             Sender::None => out.error(crate::t!("server.no_way_to_send")),
-            Sender::Child => {
+            Sender::Child | Sender::Fifo => {
                 self.push_plain(&format!("> {line}"), Style::new().fg(Color::LightCyan));
                 out.effects.push(ShellEffect::Send { lines: vec![line] });
             }
@@ -824,11 +973,16 @@ impl ServerTab {
                     &[("e", (e).to_string())],
                 )),
             },
-            Confirm::Stop => {
-                self.begin_stop(out);
-            }
+            Confirm::Stop => match out.sd.clone() {
+                Some(sd) if self.child.is_none() => self.sd_action(&sd, Verb::Stop, out),
+                _ => {
+                    self.begin_stop(out);
+                }
+            },
             Confirm::Kill => {
-                if self.child.is_some() {
+                if let Some(sd) = out.sd.clone().filter(|_| self.child.is_none()) {
+                    self.sd_action(&sd, Verb::Kill, out);
+                } else if self.child.is_some() {
                     out.effects.push(ShellEffect::ServerKill);
                     self.push_sys(&crate::t!("server.killed"));
                     out.info(crate::t!("server.killing"));
@@ -931,7 +1085,7 @@ impl Pane for ServerTab {
         match key.code {
             KeyCode::Char('S') if !ctrl => self.request_start(out),
             KeyCode::Char('X') if !ctrl => {
-                if self.child.is_some() {
+                if self.child.is_some() || out.sd.is_some() {
                     self.confirm = Some(Confirm::Stop);
                 } else {
                     out.error(crate::t!("server.no_server_was_started"));
@@ -963,12 +1117,17 @@ impl Pane for ServerTab {
         self.sender = out.sender;
         match cmd {
             "start" => self.request_start(out),
-            "stop" => {
-                self.begin_stop(out);
-            }
+            "stop" => match out.sd.clone() {
+                Some(sd) if self.child.is_none() => self.sd_action(&sd, Verb::Stop, out),
+                _ => {
+                    self.begin_stop(out);
+                }
+            },
             "kill" => self.request_kill(out),
             "restart" => {
-                if self.child.is_some() {
+                if let Some(sd) = out.sd.clone().filter(|_| self.child.is_none()) {
+                    self.sd_action(&sd, Verb::Restart, out);
+                } else if self.child.is_some() {
                     if self.begin_stop(out) {
                         self.restart = true;
                     }
@@ -1072,13 +1231,17 @@ impl Pane for ServerTab {
             crate::t!("server.start_command_mcsrv_tui"),
             crate::t!("server.otherwise_auto_detected_run"),
             crate::t!("server.sender_started_by_us"),
+            crate::t!("sd.help_server"),
             crate::t!("server.on_quit_if_running"),
         ]
     }
 
-    fn draw(&mut self, f: &mut Frame, area: Rect, _ctx: &DrawCtx) {
-        let title =
-            crate::i18n::tr_args("server.server", &[("0", (self.state_title()).to_string())]);
+    fn draw(&mut self, f: &mut Frame, area: Rect, ctx: &DrawCtx) {
+        let state = match &ctx.sd {
+            Some(v) if !self.alive() => v.state_text(),
+            _ => self.state_title(),
+        };
+        let title = crate::i18n::tr_args("server.server", &[("0", state)]);
         let block = Block::bordered().title(title);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -1091,16 +1254,18 @@ impl Pane for ServerTab {
         .areas(inner);
 
         let dim = Style::new().fg(Color::DarkGray);
-        let cmd_line = match &self.launch {
-            Some(Ok(l)) => {
+        let cmd_line = match (&ctx.sd, &self.launch) {
+            (Some(v), _) => v.unit_line(),
+            (None, Some(Ok(l))) => {
                 crate::i18n::tr_args("server.start_command", &[("0", (l.display).to_string())])
             }
-            Some(Err(e)) => e.clone(),
-            None => String::new(),
+            (None, Some(Err(e))) => e.clone(),
+            (None, None) => String::new(),
         };
         let sender = match self.sender {
             Sender::Child => crate::t!("server.stdin"),
             Sender::Rcon => "RCON".to_string(),
+            Sender::Fifo => "FIFO".to_string(),
             Sender::None => crate::t!("overview.none"),
         };
         let mut l2 = vec![Span::styled(

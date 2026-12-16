@@ -124,7 +124,13 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
             | ShellEffect::Send { .. }
             | ShellEffect::JavaCheck { .. }
             | ShellEffect::TailLoad { .. }
-            | ShellEffect::TailPoll { .. } => None,
+            | ShellEffect::TailPoll { .. }
+            | ShellEffect::Systemctl { .. }
+            | ShellEffect::SdDetect { .. }
+            | ShellEffect::FifoWrite { .. }
+            | ShellEffect::JournalStart { .. }
+            | ShellEffect::JournalStop
+            | ShellEffect::Ping { .. } => None,
             ShellEffect::Mods(Effect::Reload) => {
                 let result = scan_dir(&sh.mods.dir).map_err(|e| format!("{e:#}"));
                 Some(AppEvent::Scanned {

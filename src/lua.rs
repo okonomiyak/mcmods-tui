@@ -241,7 +241,10 @@ impl LuaHost {
         api.set(
             "set_option",
             lua.create_function(move |lua, (name, value): (String, String)| {
-                if matches!(name.as_str(), "mclogs_api" | "modrinth_api") {
+                if matches!(
+                    name.as_str(),
+                    "mclogs_api" | "modrinth_api" | "mcstatus_api" | "mcsrvstat_api" | "ip_api"
+                ) {
                     s.borrow_mut().options.insert(name, value);
                 } else {
                     record(lua, &s, crate::t!("lua.err.option", name = name));
