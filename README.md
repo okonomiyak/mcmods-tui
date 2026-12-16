@@ -698,6 +698,25 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
 
 ## 開発
 
+手元のチェックアウトをビルドして、開発用のコマンド `mcsrv-tui-dev` として登録できます
+(リリース版の `mcsrv-tui` と共存します。`--name mcsrv-tui` でその名前にもできます)。
+
+```sh
+scripts/dev-install.sh               # Linux / macOS: ~/.local/bin にビルド結果へのリンクを置く
+scripts/dev-install.sh --add-path    # ~/.local/bin が PATH に無ければシェルの設定に追記
+scripts/dev-install.sh --uninstall   # 削除
+```
+
+```powershell
+# Windows (PowerShell): %LOCALAPPDATA%\mcsrv-tui\bin にコピーし、ユーザーの PATH に追加
+powershell -ExecutionPolicy Bypass -File scripts\dev-install.ps1 -AddPath
+powershell -ExecutionPolicy Bypass -File scripts\dev-install.ps1 -Uninstall
+```
+
+Linux / macOS ではリンクなので、以後は `cargo build --release` するだけで `mcsrv-tui-dev` も新しくなります。
+Windows ではコピーなので、コードを変えたらスクリプトを再実行してください。
+オプションは `scripts/dev-install.sh --help`、PowerShell 版は `-Name` / `-BinDir` / `-DebugBuild` / `-AddPath` / `-NoAddPath` / `-Uninstall` です。
+
 ```sh
 cargo test
 cargo clippy --all-targets
