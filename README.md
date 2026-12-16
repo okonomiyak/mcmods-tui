@@ -324,8 +324,14 @@ stdin_fifo    = "/run/minecraft/stdin" # 任意。FIFO ならここへコマン�
 - **権限**: TUI の中でパスワードは聞きません。次のどれかにしてください。
   - サーバー用ユーザーで TUI を起動する: `sudo -u minecraft mcsrv-tui /srv/minecraft` (user scope ならこれが自然です)。
   - `systemd_sudo = true` にして、sudoers で該当する `systemctl` だけパスワードなしを許可する。例 (`visudo -f /etc/sudoers.d/mcsrv-tui`):
-    `alice ALL=(root) NOPASSWD: /usr/bin/systemctl start minecraft.service, /usr/bin/systemctl stop minecraft.service, /usr/bin/systemctl restart minecraft.service, /usr/bin/systemctl kill -s SIGKILL minecraft.service, /usr/bin/systemctl show *minecraft.service`
-    (`systemctl` の引数に `--no-ask-password` が付くので、その形で許可します)。
+    ```
+    alice ALL=(root) NOPASSWD: /usr/bin/systemctl --no-ask-password start minecraft.service, \
+        /usr/bin/systemctl --no-ask-password stop minecraft.service, \
+        /usr/bin/systemctl --no-ask-password restart minecraft.service, \
+        /usr/bin/systemctl --no-ask-password kill -s SIGKILL minecraft.service
+    ```
+    実際に実行されるのは `sudo -n systemctl --no-ask-password start minecraft.service` の形なので、引数もこの形で許可します
+    (`alice` は TUI を起動するユーザー、パスは `command -v systemctl` で確認)。状態の取得 (`systemctl show`) は権限が要らないので sudo を通しません。
   - または polkit のルールで、そのユニットの `org.freedesktop.systemd1.manage-units` を許可する。
   「a password is required」のようなエラーのときは、この方法を案内するメッセージを出します。
 - **コンソール**: `console = "journal"` なら `journalctl` で追います (user scope は `--user`)。journalctl が使えない (権限がない、`systemd-journal` グループに入っていない等) ときは
@@ -347,19 +353,46 @@ User=minecraft
 WorkingDirectory=/srv/minecraft
 ExecStart=/usr/bin/java -Xmx4G -jar server.jar nogui
 Restart=on-failure
-# コマンド入力 (任意): FIFO を作っておき、標準入力に繋ぐ
-#   sudo -u minecraft mkfifo /run/minecraft/stdin   (RuntimeDirectory=minecraft と併用)
-# StandardInput=file:/run/minecraft/stdin
-# ExecStop は不要: `systemctl stop` は SIGTERM を送り、Java が正常に保存して終了します
-# (必要なら TimeoutStopSec=90 を足す)
+# `systemctl stop` は SIGTERM を送り、サーバーはワールドを保存して終了します (終了コード 143 を成功扱いにする)
 SuccessExitStatus=143
+TimeoutStopSec=90
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-`StandardInput=file:` は読み取り専用で開くので、FIFO に書く側 (このTUI) と組み合わせるには、読み手のプロセスが常に開いている必要があります
-(`StandardInput=socket` + `.socket` ユニットで同じことができます)。うまくいかないときは RCON を使うのが確実です。
+**FIFO でコマンドを送る場合 (任意)**: RCON を使わずに標準入力へ送りたいときは、`.socket` ユニットに FIFO を作らせて
+サービスの標準入力に繋ぎます。FIFO は systemd が開いたままにするので、サーバーの再起動中も書き込みがブロックしません。
+
+```ini
+# /etc/systemd/system/minecraft.socket
+[Unit]
+PartOf=minecraft.service
+
+[Socket]
+ListenFIFO=/run/minecraft.stdin
+SocketUser=minecraft
+SocketGroup=minecraft
+SocketMode=0660
+RemoveOnStop=true
+```
+
+`minecraft.service` には次を足します (`StandardInput=socket` にすると出力も既定でソケットへ行くので、出力先を journal に戻します)。
+
+```ini
+[Unit]
+Requires=minecraft.socket
+After=minecraft.socket
+
+[Service]
+Sockets=minecraft.socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+```
+
+`mcsrv-tui.toml` には `stdin_fifo = "/run/minecraft.stdin"` と書きます
+(TUI を起動するユーザーが `minecraft` グループに入っている必要があります)。上の構成は実機では確認していないので、うまくいかないときは RCON を使ってください。
 
 ## 外部からの疎通確認 (`:ping`)
 

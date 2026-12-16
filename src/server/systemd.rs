@@ -142,10 +142,16 @@ impl SdSpec {
         a
     }
 
+    /// sudo を通すか。`show` は権限が要らないので、数秒ごとの状態取得で sudo を
+    /// 呼ばない (sudo のログが埋まるのと、sudoers に show を書かずに済むように)。
+    fn uses_sudo(&self, verb: Verb) -> bool {
+        self.sudo && self.scope == Scope::System && !matches!(verb, Verb::Show)
+    }
+
     /// 実際に実行するコマンド (`sudo -n` を使うときは sudo が先頭)。
     pub fn command(&self, verb: Verb) -> Command {
         let args = self.systemctl_args(verb);
-        let mut cmd = if self.sudo && self.scope == Scope::System {
+        let mut cmd = if self.uses_sudo(verb) {
             let mut c = Command::new("sudo");
             c.arg("-n").arg(&self.systemctl);
             c
@@ -162,7 +168,7 @@ impl SdSpec {
     /// 表示用のコマンド文字列。
     pub fn display(&self, verb: Verb) -> String {
         let mut s = String::new();
-        if self.sudo && self.scope == Scope::System {
+        if self.uses_sudo(verb) {
             s.push_str("sudo -n ");
         }
         s.push_str("systemctl ");
@@ -194,7 +200,7 @@ pub fn is_auth_error(stderr: &str) -> bool {
 
 /// コマンドを実行して標準出力を返す。失敗は表示用の文を返す。
 pub fn run(spec: &SdSpec, verb: Verb) -> Result<String, String> {
-    let prog = if spec.sudo && spec.scope == Scope::System {
+    let prog = if spec.uses_sudo(verb) {
         "sudo"
     } else {
         spec.systemctl.as_str()

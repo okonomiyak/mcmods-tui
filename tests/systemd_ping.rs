@@ -265,6 +265,8 @@ fn systemctl_verbs_run_through_the_fake_script() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     assert_eq!(args[..3], ["-n", "/bin/systemctl", "--no-ask-password"]);
+    // the periodic status query needs no privileges, so it never goes through sudo
+    assert_eq!(sudo.command(Verb::Show).get_program(), "/bin/systemctl");
 }
 
 #[cfg(unix)]
