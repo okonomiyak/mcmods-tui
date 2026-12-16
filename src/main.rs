@@ -586,7 +586,13 @@ impl Tasks {
             | ShellEffect::Send { .. }
             | ShellEffect::JavaCheck { .. }
             | ShellEffect::TailLoad { .. }
-            | ShellEffect::TailPoll { .. } => {}
+            | ShellEffect::TailPoll { .. }
+            | ShellEffect::Systemctl { .. }
+            | ShellEffect::SdDetect { .. }
+            | ShellEffect::FifoWrite { .. }
+            | ShellEffect::JournalStart { .. }
+            | ShellEffect::JournalStop
+            | ShellEffect::Ping { .. } => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {

@@ -8,6 +8,8 @@ pub mod players;
 pub mod proc;
 pub mod props;
 pub mod rcon;
+pub mod status;
+pub mod systemd;
 pub mod worlds;
 
 use std::fs;

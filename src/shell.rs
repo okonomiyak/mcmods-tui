@@ -7,7 +7,9 @@ use std::path::PathBuf;
 mod keys;
 mod luacfg;
 mod mclogs_ui;
+mod sdui;
 pub use keys::{Popup, PopupKind, expand_template};
+pub use sdui::SdState;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -125,6 +127,10 @@ pub struct Shell {
     pub lang_global: bool,
     /// mclo.gs の API (Lua の `mclogs_api` で変えられる)。
     pub mclogs_api: String,
+    /// systemd 連携と疎通確認の状態。
+    pub sd: SdState,
+    /// `--offline` (外部への通信をしない)。
+    pub offline: bool,
     /// アップロード履歴のファイル (None なら記録しない)。
     pub history_path: Option<PathBuf>,
     upload_confirm: Option<(String, String)>,
@@ -152,6 +158,7 @@ impl Shell {
             mods.hint_mc = server.mc_version.clone();
             mods.hint_loader = server.kind.loader();
         }
+        let sd = SdState::load(&dir);
         let plugins_dir = dir.join("plugins");
         let mut plugins = App::new(plugins_dir.clone(), cli_mc, None, opts);
         plugins.plugin = true;
@@ -211,6 +218,8 @@ impl Shell {
             lua_explicit: false,
             lang_global: false,
             mclogs_api: crate::mclogs::DEFAULT_API.to_string(),
+            sd,
+            offline: opts.offline,
             history_path: None,
             upload_confirm: None,
             upload_prompt: None,
@@ -231,10 +240,20 @@ impl Shell {
         self.srv.alive() || self.overview.running()
     }
 
-    /// コマンドの送り先: 自分の子 (標準入力) > RCON (別プロセスで起動中) > なし。
+    /// コマンドの送り先: 自分の子 (標準入力) > FIFO > RCON (別プロセスで起動中) > なし。
     pub fn sender(&self) -> Sender {
         if self.srv.ours().is_some() {
             Sender::Child
+        } else if !self.srv.alive()
+            && self.overview.running()
+            && self
+                .sd
+                .cfg
+                .fifo
+                .as_deref()
+                .is_some_and(crate::server::systemd::is_fifo)
+        {
+            Sender::Fifo
         } else if !self.srv.alive()
             && self.overview.running()
             && crate::server::rcon::settings(&self.dir).is_some()
@@ -248,6 +267,7 @@ impl Shell {
     fn out(&self) -> Out {
         let mut o = Out::new(self.dir.clone(), self.running());
         o.sender = self.sender();
+        o.sd = self.sd.out();
         o
     }
 
@@ -258,6 +278,10 @@ impl Shell {
             match e {
                 ShellEffect::Send { lines } => match self.sender() {
                     Sender::Child => v.push(ShellEffect::ServerWrite { lines }),
+                    Sender::Fifo => match self.sd.cfg.fifo.clone() {
+                        Some(path) => v.push(ShellEffect::FifoWrite { path, lines }),
+                        None => self.set_message(crate::t!("server.no_way_to_send"), true),
+                    },
                     Sender::Rcon => match crate::server::rcon::settings(&self.dir) {
                         Some((port, password)) => v.push(ShellEffect::RconSend {
                             op: 0,
@@ -312,6 +336,8 @@ impl Shell {
                     Some(self.plugins.counts())
                 }
             }),
+            sd: self.sd.view(),
+            ping: self.sd.ping.clone(),
         }
     }
 
@@ -611,6 +637,9 @@ impl Shell {
                 self.source();
                 Some(Vec::new())
             }
+            c if c == "ping" || c.starts_with("ping ") => {
+                Some(self.start_ping(Some(c[4..].trim())))
+            }
             "upload" => {
                 self.request_upload();
                 Some(Vec::new())
@@ -724,6 +753,10 @@ impl Shell {
 
     fn server_event(&mut self, msg: ServerMsg) -> Vec<ShellEffect> {
         let exited = matches!(msg, ServerMsg::Exited { run, .. } if run == self.srv.run);
+        if let Some(fx) = self.sd_message(&msg) {
+            return self.route(fx);
+        }
+        let sd_done = matches!(msg, ServerMsg::SdDone { .. });
         let mut out = self.out();
         // 保存の完了待ち (ワールドのバックアップ) へ、出力と RCON の応答を渡す
         match &msg {
@@ -745,6 +778,11 @@ impl Shell {
             _ => {}
         }
         self.srv.apply(msg, &mut out);
+        let mut sd_fx = Vec::new();
+        if sd_done {
+            self.sd_after_action(&mut sd_fx);
+            self.overview.probe(&mut out);
+        }
         if exited {
             // 自分の子が終わった: 古い起動状態の推定を捨てて確認し直す
             self.overview.reset_status();
@@ -753,7 +791,9 @@ impl Shell {
                 self.should_quit = true;
             }
         }
-        self.apply_out(out)
+        let mut fx = self.apply_out(out);
+        fx.extend(sd_fx);
+        fx
     }
 
     fn on_tick(&mut self) -> Vec<ShellEffect> {
@@ -770,10 +810,14 @@ impl Shell {
             self.logs.tick(&mut out);
         }
         // 約 3 秒ごとに起動状態を確認する (tick は 500ms 想定)
+        let mut sd_fx = Vec::new();
         if self.tick.is_multiple_of(6) {
             self.overview.probe(&mut out);
+            self.sd_tick(&mut sd_fx);
         }
-        self.apply_out(out)
+        let mut fx = self.apply_out(out);
+        fx.extend(sd_fx);
+        fx
     }
 
     /// 1 回のイベント処理のあとに呼ぶ (アイコンの要求など)。

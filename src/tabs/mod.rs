@@ -104,6 +104,28 @@ pub enum ShellEffect {
         password: crate::server::rcon::Secret,
         lines: Vec<String>,
     },
+    /// `systemctl` を実行する (結果は `ServerMsg::SdStatus` / `SdDone`)。
+    Systemctl {
+        op: u64,
+        spec: crate::server::systemd::SdSpec,
+        verb: crate::server::systemd::Verb,
+    },
+    /// 動いているサーバーの systemd ユニットを探す。
+    SdDetect { dir: PathBuf, port: u16 },
+    /// FIFO へ 1 行ずつ書く (ブロックしない)。
+    FifoWrite { path: PathBuf, lines: Vec<String> },
+    /// `journalctl -f` でコンソールを追う。
+    JournalStart {
+        generation: u64,
+        spec: crate::server::systemd::SdSpec,
+    },
+    /// `journalctl -f` を止める。
+    JournalStop,
+    /// 外部からの疎通確認 (公開 API に問い合わせる)。
+    Ping {
+        op: u64,
+        req: Box<crate::server::status::PingReq>,
+    },
     /// コマンドの送信 (送信先は Shell が決めて ServerWrite / RconSend に置き換える)。
     Send { lines: Vec<String> },
     /// `<java> -version` を実行する。
@@ -162,6 +184,18 @@ pub struct Out {
     pub message: Option<(String, bool)>,
     /// コマンドの送信先。
     pub sender: Sender,
+    /// systemd で管理するユニットが分かっているとき。
+    pub sd: Option<SdOut>,
+}
+
+/// タブ側へ渡す systemd の情報。
+#[derive(Debug, Clone)]
+pub struct SdOut {
+    pub spec: crate::server::systemd::SdSpec,
+    /// コンソールを journal から追うか。
+    pub journal: bool,
+    /// ユニットの `Restart=` (分かっていれば)。
+    pub restart: String,
 }
 
 /// サーバーへコマンドを送る手段。
@@ -173,6 +207,8 @@ pub enum Sender {
     Child,
     /// RCON。
     Rcon,
+    /// FIFO (`stdin_fifo`)。
+    Fifo,
 }
 
 impl Sender {
@@ -189,6 +225,7 @@ impl Out {
             effects: Vec::new(),
             message: None,
             sender: Sender::None,
+            sd: None,
         }
     }
     pub fn info(&mut self, s: impl Into<String>) {
@@ -213,6 +250,74 @@ pub struct DrawCtx {
     pub mods_loaded: bool,
     /// プラグインタブがあるとき: None なら plugins フォルダが無い。
     pub plugin_counts: Option<Option<(usize, usize, usize, usize)>>,
+    /// systemd のユニットが分かっているとき。
+    pub sd: Option<SdView>,
+    /// 外部からの疎通確認の状態。
+    pub ping: crate::server::status::PingState,
+}
+
+/// 描画用の systemd の状態。
+#[derive(Debug, Clone)]
+pub struct SdView {
+    pub unit: String,
+    pub scope: crate::server::systemd::Scope,
+    /// 設定ではなく自動検出で分かったユニットか。
+    pub detected: bool,
+    /// None は取得前。
+    pub status: Option<Result<crate::server::systemd::UnitStatus, String>>,
+}
+
+impl SdView {
+    /// 状態の 1 行 (例: `起動中 (systemd: minecraft.service, PID 123, 稼働 00:01:02)`)。
+    pub fn state_text(&self) -> String {
+        let unit = self.unit.as_str();
+        match &self.status {
+            None => crate::t!("sd.state.checking", unit = unit),
+            Some(Err(_)) => crate::t!("sd.state.error", unit = unit),
+            Some(Ok(st)) => match st.active.as_str() {
+                "active" => {
+                    let up = st
+                        .uptime_secs
+                        .map(crate::server::systemd::fmt_uptime)
+                        .unwrap_or_else(|| "-".into());
+                    crate::t!("sd.state.active", unit = unit, pid = st.main_pid, up = up)
+                }
+                "activating" => crate::t!("sd.state.activating", unit = unit),
+                "deactivating" => crate::t!("sd.state.deactivating", unit = unit),
+                "failed" => crate::t!("sd.state.failed", unit = unit, result = st.result.as_str()),
+                "inactive" => crate::t!("sd.state.inactive", unit = unit),
+                other => crate::t!("sd.state.other", unit = unit, state = other),
+            },
+        }
+    }
+
+    /// 状態の色。
+    pub fn state_color(&self) -> ratatui::style::Color {
+        use ratatui::style::Color;
+        match &self.status {
+            Some(Ok(st)) => match st.active.as_str() {
+                "active" => Color::Green,
+                "failed" => Color::Red,
+                "activating" | "deactivating" => Color::Yellow,
+                _ => Color::Reset,
+            },
+            Some(Err(_)) => Color::Red,
+            None => Color::DarkGray,
+        }
+    }
+
+    /// サーバータブ上部の 1 行: ユニット名・scope・検出元。
+    pub fn unit_line(&self) -> String {
+        crate::t!(
+            if self.detected {
+                "sd.unit_line_detected"
+            } else {
+                "sd.unit_line"
+            },
+            unit = self.unit.as_str(),
+            scope = self.scope.label()
+        )
+    }
 }
 
 pub trait Pane {

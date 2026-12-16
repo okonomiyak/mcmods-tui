@@ -7,8 +7,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::{DrawCtx, Out, Pane, ShellEffect};
+use super::{DrawCtx, Out, Pane, SdView, ShellEffect};
 use crate::server::overview::{Eula, OverviewData, QuickInfo, RunStatus, Sizes};
+use crate::server::status::{AddrSource, PingState};
 use crate::server::{fmt_size, fmt_time};
 
 /// バックグラウンドからの結果。
@@ -91,6 +92,14 @@ impl OverviewTab {
         let dim = Style::new().fg(Color::DarkGray);
         // ラベル列の幅は、表示中の言語で一番長いラベルに合わせる (表示幅で数える)
         let label_w = [
+            "ping.l.local",
+            "ping.l.address",
+            "ping.l.version",
+            "ping.l.players",
+            "ping.l.retrieved",
+            "ping.l.checked",
+            "ping.l.cache",
+            "sd.l.unit",
             "overview.type",
             "overview.loader_version",
             "overview.detected_from",
@@ -192,6 +201,13 @@ impl OverviewTab {
                 st_line.spans[1].content.to_string(),
                 Style::new().fg(Color::Green),
             );
+        } else if let Some(sd) = &ctx.sd {
+            // systemd 管理: ユニットの状態を優先して表示する
+            st_line = kv(&crate::t!("overview.status"), sd.state_text());
+            st_line.spans[1] = Span::styled(
+                st_line.spans[1].content.to_string(),
+                Style::new().fg(sd.state_color()),
+            );
         } else if self.data.status.is_some_and(|s| s.running()) {
             st_line.spans[1] = Span::styled(
                 st_line.spans[1].content.to_string(),
@@ -207,6 +223,10 @@ impl OverviewTab {
                 crate::i18n::tr_args("overview.warning", &[("w", (w).to_string())]),
                 Style::new().fg(Color::Red),
             )));
+        }
+
+        if let Some(sd) = &ctx.sd {
+            sd_lines(&mut v, sd, &kv, &head);
         }
 
         v.push(Line::from(""));
@@ -308,6 +328,9 @@ impl OverviewTab {
                 }
             }
         }
+
+        v.push(Line::from(""));
+        ping_lines(&mut v, &ctx.ping, &kv, &head);
 
         v.push(Line::from(""));
         v.push(head(&crate::t!("overview.crash_reports")));
@@ -435,6 +458,7 @@ impl Pane for OverviewTab {
             crate::t!("overview.overview_tab"),
             crate::t!("overview.eula_accept_the_eula"),
             crate::t!("overview.the_running_state_is"),
+            crate::t!("ping.help"),
         ]
     }
 
@@ -448,4 +472,164 @@ impl Pane for OverviewTab {
         self.scroll = self.scroll.min(max_scroll);
         f.render_widget(Paragraph::new(lines).scroll((self.scroll as u16, 0)), inner);
     }
+}
+
+type KvFn<'a> = &'a dyn Fn(&str, String) -> Line<'static>;
+type HeadFn<'a> = &'a dyn Fn(&str) -> Line<'static>;
+
+/// systemd のセクション (ユニット・状態・自動検出の案内)。
+fn sd_lines(v: &mut Vec<Line<'static>>, sd: &SdView, kv: KvFn, head: HeadFn) {
+    let dim = Style::new().fg(Color::DarkGray);
+    v.push(Line::from(""));
+    v.push(head("systemd"));
+    let src = if sd.detected {
+        crate::t!("sd.src_detected")
+    } else {
+        crate::t!("sd.src_config")
+    };
+    v.push(kv(
+        &crate::t!("sd.l.unit"),
+        format!("{} ({}, {src})", sd.unit, sd.scope.label()),
+    ));
+    match &sd.status {
+        None => v.push(kv(
+            &crate::t!("view.status"),
+            crate::t!("overview.checking"),
+        )),
+        Some(Err(e)) => v.push(Line::from(Span::styled(
+            e.clone(),
+            Style::new().fg(Color::Red),
+        ))),
+        Some(Ok(st)) => {
+            let mut t = format!("{} ({})", st.active, st.sub);
+            if !st.result.is_empty() && st.result != "success" {
+                t.push_str(&format!(", Result={}", st.result));
+            }
+            if !st.restart.is_empty() {
+                t.push_str(&format!(", Restart={}", st.restart));
+            }
+            if let Some(n) = st.restarts {
+                t.push_str(&format!(", NRestarts={n}"));
+            }
+            v.push(kv(&crate::t!("view.status"), t));
+        }
+    }
+    if sd.detected {
+        v.push(Line::from(Span::styled(
+            crate::t!("sd.pin_hint", unit = sd.unit.as_str()),
+            dim,
+        )));
+    }
+}
+
+fn ping_time(ms: u64) -> String {
+    crate::server::fmt_time(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms))
+}
+
+/// 疎通確認のセクション。
+fn ping_lines(v: &mut Vec<Line<'static>>, ping: &PingState, kv: KvFn, head: HeadFn) {
+    let dim = Style::new().fg(Color::DarkGray);
+    v.push(head(&crate::t!("ping.title")));
+    let r = match ping {
+        PingState::Idle => {
+            v.push(Line::from(Span::styled(crate::t!("ping.idle"), dim)));
+            return;
+        }
+        PingState::Running => {
+            v.push(Line::from(crate::t!("ping.running")));
+            return;
+        }
+        PingState::Done(r) => r,
+    };
+    let src = match r.source {
+        AddrSource::Typed => crate::t!("ping.src_typed"),
+        AddrSource::Config => crate::t!("ping.src_config"),
+        AddrSource::Auto => crate::t!("ping.src_auto"),
+    };
+    let green = Style::new().fg(Color::Green);
+    let red = Style::new().fg(Color::Red);
+    match &r.remote {
+        Err(e) => {
+            v.push(Line::from(Span::styled(crate::t!("ping.ng_api"), red)));
+            v.push(Line::from(Span::styled(e.clone(), red)));
+        }
+        Ok(rem) => {
+            let (label, st) = if rem.online {
+                (crate::t!("ping.ok"), green)
+            } else {
+                (crate::t!("ping.ng"), red)
+            };
+            v.push(Line::from(Span::styled(
+                label,
+                st.add_modifier(Modifier::BOLD),
+            )));
+            let mut addr = format!("{} ({src}, {})", r.target, r.api.name());
+            if let Some(ip) = rem.ip.as_ref().or(r.public_ip.as_ref()) {
+                addr.push_str(&format!(", IP {ip}"));
+            }
+            v.push(kv(&crate::t!("ping.l.address"), addr));
+            if rem.online {
+                if let Some(ver) = &rem.version {
+                    v.push(kv(&crate::t!("ping.l.version"), ver.clone()));
+                }
+                if let Some((o, m)) = rem.players {
+                    v.push(kv(
+                        &crate::t!("ping.l.players"),
+                        crate::t!("ping.players_n", o = o, m = m),
+                    ));
+                }
+                if let Some(m) = &rem.motd {
+                    v.push(kv("MOTD", m.clone()));
+                }
+            }
+            if rem.eula_blocked {
+                v.push(Line::from(Span::styled(
+                    crate::t!("ping.eula_blocked"),
+                    red,
+                )));
+            }
+            if let Some(ms) = rem.retrieved_ms {
+                v.push(kv(&crate::t!("ping.l.retrieved"), ping_time(ms)));
+            }
+            if let Some(ms) = rem.expires_ms {
+                v.push(kv(
+                    &crate::t!("ping.l.cache"),
+                    crate::t!("ping.cache_until", t = ping_time(ms)),
+                ));
+            }
+        }
+    }
+    v.push(kv(&crate::t!("ping.l.checked"), ping_time(r.checked_ms)));
+    match &r.local {
+        Ok(l) => {
+            let mut t = vec![crate::t!("ping.local_ok")];
+            if let Some(ver) = &l.version {
+                t.push(ver.clone());
+            }
+            if let Some((o, m)) = l.players {
+                t.push(crate::t!("ping.players_n", o = o, m = m));
+            }
+            if let Some(ms) = l.latency_ms {
+                t.push(format!("{ms} ms"));
+            }
+            v.push(kv(&crate::t!("ping.l.local"), t.join(" / ")));
+        }
+        Err(e) => v.push(kv(
+            &crate::t!("ping.l.local"),
+            format!("{} ({e})", crate::t!("ping.local_ng")),
+        )),
+    }
+    if r.source == AddrSource::Auto {
+        v.push(Line::from(Span::styled(crate::t!("ping.auto_note"), dim)));
+    }
+    for h in &r.hints {
+        v.push(Line::from(Span::styled(
+            format!("- {}", crate::i18n::tr(h.id())),
+            Style::new().fg(Color::Yellow),
+        )));
+    }
+    v.push(Line::from(Span::styled(
+        crate::t!("ping.privacy", api = r.api.name()),
+        dim,
+    )));
 }

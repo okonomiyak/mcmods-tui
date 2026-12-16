@@ -30,6 +30,8 @@ struct Running {
 #[derive(Debug, Default)]
 pub struct ProcManager {
     cur: Option<Running>,
+    /// 動いている `journalctl -f` の中止フラグ。
+    journal: Option<Arc<AtomicBool>>,
 }
 
 /// 出力を 1 行ずつ読む (UTF-8 でなくても落ちない)。
@@ -250,6 +252,71 @@ impl ProcManager {
                         generation,
                         poll: poll(&state),
                     });
+                });
+            }
+            ShellEffect::Systemctl { op, spec, verb } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    use crate::server::systemd as sd;
+                    if verb == sd::Verb::Show {
+                        emit(ServerMsg::SdStatus {
+                            op,
+                            result: sd::show(&spec),
+                        });
+                    } else {
+                        emit(ServerMsg::SdDone {
+                            op,
+                            verb,
+                            result: sd::run(&spec, verb).map(|_| ()),
+                        });
+                    }
+                });
+            }
+            ShellEffect::SdDetect { dir, port } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    emit(ServerMsg::SdDetected(crate::server::systemd::detect(
+                        &dir, port,
+                    )));
+                });
+            }
+            ShellEffect::FifoWrite { path, lines } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    if let Err(text) = crate::server::systemd::write_fifo(&path, &lines) {
+                        emit(ServerMsg::Notice { text });
+                    }
+                });
+            }
+            ShellEffect::JournalStart { generation, spec } => {
+                if let Some(old) = self.journal.take() {
+                    old.store(true, Ordering::SeqCst);
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.journal = Some(cancel.clone());
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    let e2 = emit.clone();
+                    let result =
+                        crate::server::systemd::journal_follow(&spec, &cancel, move |text| {
+                            e2(ServerMsg::Journal { generation, text })
+                        });
+                    if !cancel.load(Ordering::SeqCst) {
+                        emit(ServerMsg::JournalEnded { generation, result });
+                    }
+                });
+            }
+            ShellEffect::JournalStop => {
+                if let Some(old) = self.journal.take() {
+                    old.store(true, Ordering::SeqCst);
+                }
+            }
+            ShellEffect::Ping { op: _, req } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    emit(ServerMsg::Ping(Box::new(crate::server::status::run_ping(
+                        *req,
+                    ))));
                 });
             }
             other => return Some(other),

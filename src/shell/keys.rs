@@ -157,6 +157,9 @@ impl Shell {
             self.request_upload();
             return fx;
         }
+        if name == "overview.ping" {
+            return self.start_ping(None);
+        }
         if name == "mods.modrinth" {
             return self.jump_to_modrinth();
         }
