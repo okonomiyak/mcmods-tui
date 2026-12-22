@@ -155,7 +155,7 @@ tab:refresh()
 
 ```lua
 mcsrv.ui.popup(lines, { title = "題" })
-mcsrv.ui.confirm("消しますか?", function(yes) end)
+mcsrv.ui.confirm("消しますか?", function(yes) end)   -- 出た直後 (0.5 秒) のキーは誤操作を防ぐため無視します
 mcsrv.ui.input("名前", function(text) end)   -- Esc で取り消すと nil
 ```
 

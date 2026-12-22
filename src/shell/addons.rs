@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mlua::MultiValue;
 use ratatui::Frame;
@@ -44,7 +44,13 @@ pub struct Prompt {
     pub message: String,
     /// Some なら文字入力、None なら y/n の確認。
     pub input: Option<String>,
+    /// 最初に表示した時刻。
+    shown: Option<Instant>,
 }
+
+/// 確認を出した直後のキーを捨てる時間。タイマーやイベントから急に出た確認に、
+/// 別の操作のつもりで打った `y` が答えてしまわないように。
+const CONFIRM_GUARD: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct Addons {
@@ -526,7 +532,12 @@ impl Shell {
 
     fn push_prompt(&mut self, id: u64, message: String, input: Option<String>) {
         if self.addons.prompts.len() < MAX_PROMPTS {
-            self.addons.prompts.push_back(Prompt { id, message, input });
+            self.addons.prompts.push_back(Prompt {
+                id,
+                message,
+                input,
+                shown: None,
+            });
         }
     }
 
@@ -826,7 +837,9 @@ impl Shell {
         {
             return None;
         }
-        self.addons.prompts.front().cloned()
+        let p = self.addons.prompts.front_mut()?;
+        p.shown.get_or_insert_with(Instant::now);
+        Some(p.clone())
     }
 
     pub(super) fn addon_prompt_key(&mut self, key: KeyEvent) {
@@ -834,6 +847,9 @@ impl Shell {
         let Some(p) = self.addons.prompts.front_mut() else {
             return;
         };
+        if p.input.is_none() && p.shown.is_none_or(|t| t.elapsed() < CONFIRM_GUARD) {
+            return;
+        }
         let cancel = key.code == KeyCode::Esc || (ctrl && key.code == KeyCode::Char('c'));
         let answer: Option<Result<bool, String>> = match &mut p.input {
             None => Some(Ok(matches!(key.code, KeyCode::Char('y' | 'Y')) && !ctrl)),

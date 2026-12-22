@@ -342,3 +342,26 @@ fn examples_load_and_work() {
     assert!(render(&mut sh, 90, 24).contains("Steve"));
     assert_eq!(messages(&sh).matches("Lua:").count(), 0);
 }
+
+/// A confirm that pops up on its own must not be answered by a `y` the user
+/// was typing for something else.
+#[test]
+fn confirm_ignores_keys_typed_as_it_appears() {
+    let e = Env::new();
+    addon(
+        &e.addons(),
+        "ask",
+        "mcsrv.command('ask', function()\n\
+           mcsrv.ui.confirm('ok?', function(yes) mcsrv.notify('answer:' .. tostring(yes)) end)\n\
+         end)",
+    );
+    let mut sh = e.shell(None);
+    command(&mut sh, "ask");
+    sk(&mut sh, "y");
+    assert!(!messages(&sh).contains("answer:"));
+    assert!(sh.addon_prompt_active().is_some());
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    sk(&mut sh, "y");
+    assert!(messages(&sh).contains("answer:true"));
+    assert!(sh.addon_prompt_active().is_none());
+}
