@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::Parser;
+use mcsrv_tui::addon;
 use mcsrv_tui::api::{CheckConfig, run_check};
 use mcsrv_tui::app::{Effect, Options};
 use mcsrv_tui::event::{AppEvent, InputGate, spawn_input_thread};
@@ -52,6 +53,21 @@ struct Cli {
     /// Lua 設定ファイル (省略時は $XDG_CONFIG_HOME/mcsrv-tui/init.lua。サーバーのフォルダからは読みません)
     #[arg(long)]
     config: Option<PathBuf>,
+    /// アドオンのフォルダ (省略時は設定フォルダの addons。サーバーのフォルダからは読みません)
+    #[arg(long, value_name = "PATH")]
+    addons_dir: Option<PathBuf>,
+    /// アドオンを読み込まない
+    #[arg(long)]
+    no_addons: bool,
+    /// アドオンのひな形を作って終了する
+    #[arg(long, value_name = "NAME")]
+    new_addon: Option<String>,
+    /// アドオンの一覧を表示して終了する
+    #[arg(long)]
+    list_addons: bool,
+    /// アドオンを読み込んで登録内容を表示して終了する (TUI・通信なし)
+    #[arg(long, value_name = "PATH")]
+    check_addon: Option<PathBuf>,
     /// キーマップのコンテキストとアクションの一覧を表示して終了する
     #[arg(long)]
     list_actions: bool,
@@ -81,6 +97,33 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     if cli.list_actions {
         print!("{}", mcsrv_tui::keymap::list_actions_text());
+        return Ok(());
+    }
+    let env = |k: &str| std::env::var(k).ok();
+    let addons_dir = cli
+        .addons_dir
+        .clone()
+        .or_else(|| addon::default_addons_dir(&env, cfg!(windows)));
+    let state_dir = addon::default_state_dir(&env, cfg!(windows));
+    if let Some(path) = &cli.check_addon {
+        match addon::cli::check(path) {
+            Ok(report) => print!("{report}"),
+            Err(e) => bail!("{e}"),
+        }
+        return Ok(());
+    }
+    if cli.new_addon.is_some() || cli.list_addons {
+        let Some(dir) = addons_dir else {
+            bail!("{}", mcsrv_tui::t!("addon.no_dir"));
+        };
+        if let Some(name) = &cli.new_addon {
+            match addon::create_template(&dir, name) {
+                Ok(p) => println!("{}", p.display()),
+                Err(e) => bail!("{e}"),
+            }
+        } else {
+            print!("{}", addon::cli::list(&dir, state_dir.as_deref()));
+        }
         return Ok(());
     }
     if !cli.dir.is_dir() {
@@ -122,6 +165,9 @@ async fn main() -> Result<()> {
 
     shell.lang_global = true;
     shell.history_path = mcsrv_tui::mclogs::system_state_path();
+    if !cli.no_addons {
+        shell.set_addons(addons_dir, state_dir);
+    }
     match &cli.config {
         Some(p) => shell.load_config(Some(p.clone()), true),
         None => shell.load_config(mcsrv_tui::lua::system_config_path(), false),
@@ -235,6 +281,7 @@ async fn run(
             );
         }
     }
+    tasks.procs.kill_exec();
     // このTUIが起動したサーバーが残っていたら、止めてから終わる (孤児プロセスを残さない)
     tasks.procs.shutdown(&mut |left| {
         shell.set_message(
@@ -592,7 +639,10 @@ impl Tasks {
             | ShellEffect::FifoWrite { .. }
             | ShellEffect::JournalStart { .. }
             | ShellEffect::JournalStop
-            | ShellEffect::Ping { .. } => {}
+            | ShellEffect::Ping { .. }
+            | ShellEffect::AddonHttp { .. }
+            | ShellEffect::AddonExec { .. }
+            | ShellEffect::AddonTail { .. } => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {

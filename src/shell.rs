@@ -4,10 +4,12 @@
 
 use std::path::PathBuf;
 
+mod addons;
 mod keys;
 mod luacfg;
 mod mclogs_ui;
 mod sdui;
+pub use addons::{AddonTab, Addons, Prompt};
 pub use keys::{Popup, PopupKind, expand_template};
 pub use sdui::SdState;
 
@@ -133,6 +135,8 @@ pub struct Shell {
     pub offline: bool,
     /// アップロード履歴のファイル (None なら記録しない)。
     pub history_path: Option<PathBuf>,
+    /// アドオン (タブ・イベント・確認など)。
+    pub addons: Addons,
     upload_confirm: Option<(String, String)>,
     upload_prompt: Option<String>,
     delete_confirm: Option<String>,
@@ -221,6 +225,7 @@ impl Shell {
             sd,
             offline: opts.offline,
             history_path: None,
+            addons: Addons::default(),
             upload_confirm: None,
             upload_prompt: None,
             delete_confirm: None,
@@ -318,6 +323,7 @@ impl Shell {
             self.srv.startup(&dir, &info, &mut out);
             v.extend(self.apply_out(out));
         }
+        self.addon_finish(&mut v);
         v
     }
 
@@ -440,6 +446,7 @@ impl Shell {
                 Some(&mut self.modrinth)
             }
             TabId::Server => Some(&mut self.srv),
+            TabId::Addon(i) => self.addon_tab_mut(i).map(|t| t as &mut dyn Pane),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -454,6 +461,7 @@ impl Shell {
             TabId::Config => Some(&self.config),
             TabId::Modrinth => Some(&self.modrinth),
             TabId::Server => Some(&self.srv),
+            TabId::Addon(i) => self.addon_tab(i).map(|t| t as &dyn Pane),
             TabId::Mods | TabId::Plugins => None,
         }
     }
@@ -515,6 +523,7 @@ impl Shell {
         if let Some(p) = self.pane_mut(id) {
             p.on_activate(&mut out);
         }
+        self.addon_tab_changed();
         self.apply_out(out)
     }
 
@@ -629,6 +638,9 @@ impl Shell {
         if let Some(v) = self.tab_command(cmd) {
             return Some(v);
         }
+        if let Some(v) = self.addon_command(cmd) {
+            return Some(v);
+        }
         if !self.multi_tab() {
             return None;
         }
@@ -685,8 +697,14 @@ impl Shell {
     // ---------- イベント ----------
 
     pub fn handle_event(&mut self, ev: AppEvent) -> Vec<ShellEffect> {
+        let mut fx = self.dispatch_event(ev);
+        self.addon_finish(&mut fx);
+        fx
+    }
+
+    fn dispatch_event(&mut self, ev: AppEvent) -> Vec<ShellEffect> {
         match ev {
-            AppEvent::Key(k) => self.handle_key(k),
+            AppEvent::Key(k) => self.dispatch_key(k),
             AppEvent::Resize => Vec::new(),
             AppEvent::Tick => self.on_tick(),
             AppEvent::Overview { generation, msg } => {
@@ -753,6 +771,19 @@ impl Shell {
 
     fn server_event(&mut self, msg: ServerMsg) -> Vec<ShellEffect> {
         let exited = matches!(msg, ServerMsg::Exited { run, .. } if run == self.srv.run);
+        match msg {
+            ServerMsg::AddonTail { .. }
+            | ServerMsg::AddonHttp { .. }
+            | ServerMsg::AddonExec { .. } => {
+                self.addon_message(msg);
+                return Vec::new();
+            }
+            ServerMsg::Line { run, ref text } => self.addon_message(ServerMsg::Line {
+                run,
+                text: text.clone(),
+            }),
+            _ => {}
+        }
         if let Some(fx) = self.sd_message(&msg) {
             return self.route(fx);
         }
@@ -798,6 +829,7 @@ impl Shell {
 
     fn on_tick(&mut self) -> Vec<ShellEffect> {
         self.tick += 1;
+        self.addon_tick();
         if !self.multi_tab() {
             return Vec::new();
         }
@@ -881,6 +913,18 @@ impl Shell {
             if idle && m.mode == Mode::Command && key.code == KeyCode::Enter {
                 let cmd = m.input.trim().to_string();
                 if let Some(v) = self.global_command(&cmd) {
+                    let m = self.list_app(id);
+                    m.input.clear();
+                    m.mode = Mode::Normal;
+                    return v;
+                }
+            }
+        }
+        if !self.multi_tab() {
+            let m = self.list_app(id);
+            if m.confirm.is_none() && m.mode == Mode::Command && key.code == KeyCode::Enter {
+                let cmd = m.input.trim().to_string();
+                if let Some(v) = self.addon_command(&cmd) {
                     let m = self.list_app(id);
                     m.input.clear();
                     m.mode = Mode::Normal;
@@ -1055,6 +1099,7 @@ impl Shell {
                 }
             }
         }
+        self.addon_unhandled();
         self.apply_out(out)
     }
 

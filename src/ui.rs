@@ -113,6 +113,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
         if let Some(p) = &sh.popup {
             draw_popup(f, area, &p.title, &p.lines, p.scroll);
         }
+        draw_addon_prompt(f, sh, area);
         return;
     }
     let [bar, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
@@ -179,6 +180,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
         id => {
             let [main, bottom] =
                 Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+            sh.prepare_addon_tab(main.width, main.height);
             let help = sh.help;
             let input = sh.input.clone();
             let message = sh.message.clone();
@@ -200,8 +202,14 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 TabId::Config => sh.config.draw(f, main, &ctx),
                 TabId::Server => sh.srv.draw(f, main, &ctx),
                 TabId::Modrinth => sh.modrinth.draw(f, main, &ctx),
+                TabId::Addon(i) => {
+                    if let Some(t) = sh.addons.tabs.get_mut(i as usize) {
+                        t.draw(f, main, &ctx);
+                    }
+                }
                 TabId::Mods | TabId::Plugins => {}
             }
+            let captures = captures || sh.addon_prompt_active().is_some();
             draw_pane_bottom(
                 f, bottom, &hint, &ruler, &showcmd, &tab_hint, captures, input, message,
             );
@@ -215,6 +223,17 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
     }
     if let Some(text) = sh.mclogs_confirm_text() {
         draw_wrapped_box(f, body, &text);
+    }
+    draw_addon_prompt(f, sh, body);
+}
+
+fn draw_addon_prompt(f: &mut Frame, sh: &mut crate::shell::Shell, area: Rect) {
+    if let Some(p) = sh.addon_prompt_active() {
+        let text = match &p.input {
+            Some(t) => format!("{}  > {t}_", p.message),
+            None => format!("{} (y/N)", p.message),
+        };
+        draw_wrapped_box(f, area, &text);
     }
 }
 
@@ -274,7 +293,7 @@ pub(crate) fn draw_wrapped_box(f: &mut Frame, area: Rect, text: &str) {
 fn draw_tab_bar(f: &mut Frame, sh: &crate::shell::Shell, area: Rect) {
     let mut spans = Vec::new();
     for (i, t) in sh.tabs.iter().enumerate() {
-        let mut label = format!(" {}:{}", i + 1, t.label());
+        let mut label = format!(" {}:{}", i + 1, sh.tab_label(*t));
         if *t == crate::tabs::TabId::Settings && sh.settings.is_dirty() {
             label.push_str(" [+]");
         }

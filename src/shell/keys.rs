@@ -31,6 +31,7 @@ pub struct Popup {
 pub enum PopupKind {
     Text,
     Uploads,
+    Addons,
 }
 
 const MODS_NOTES: usize = 12;
@@ -69,6 +70,7 @@ impl Shell {
                 }
                 v.push("modrinth");
             }
+            TabId::Addon(_) => {}
         }
         v.push("normal");
         v.push("global");
@@ -81,7 +83,7 @@ impl Shell {
     }
 
     /// 入力中・確認中など、割り当てを通さずに従来のハンドラへ渡す状態か。
-    fn raw_state(&mut self) -> bool {
+    pub(super) fn raw_state(&mut self) -> bool {
         let id = self.active_tab();
         if self.is_list_tab(id) {
             let m = self.list_app(id);
@@ -98,13 +100,31 @@ impl Shell {
     // ---------- キー ----------
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        let mut fx = self.dispatch_key(key);
+        self.addon_finish(&mut fx);
+        fx
+    }
+
+    pub(super) fn dispatch_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         if self.quit_confirm {
             return self.quit_confirm_key(key);
         }
         if self.upload_confirm.is_some() || self.delete_confirm.is_some() {
             return self.mclogs_confirm_key(key);
         }
+        if self.addon_prompt_active().is_some() {
+            self.addon_prompt_key(key);
+            return Vec::new();
+        }
         if self.popup.is_some() {
+            if self
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.kind == PopupKind::Addons)
+            {
+                self.addons_popup_key(key);
+                return Vec::new();
+            }
             if self
                 .popup
                 .as_ref()
@@ -132,8 +152,10 @@ impl Shell {
         let steps = self.engine.feed(&self.km, &chain, Key::from_event(key));
         let mut fx = Vec::new();
         for st in steps {
-            if let Step::Run(t, count) = st {
-                fx.extend(self.run_target(t, count));
+            match st {
+                Step::Run(t, count) => fx.extend(self.run_target(t, count)),
+                Step::Unmapped => self.addon_key(key),
+                Step::Wait => {}
             }
         }
         self.note_message();
@@ -265,6 +287,7 @@ impl Shell {
                 }
                 v.push("modrinth");
             }
+            TabId::Addon(_) => {}
         }
         v.push("normal");
         v.push("global");
@@ -273,7 +296,12 @@ impl Shell {
 
     /// 一覧タブ (`App`) に、キーマップを反映した表示用の文字列を渡す。
     pub fn sync_overrides(&mut self) {
-        let tab_hint = self.tab_hint_text();
+        // 確認・入力の表示中はタブのヒントを出さない
+        let tab_hint = if self.addon_prompt_active().is_some() {
+            String::new()
+        } else {
+            self.tab_hint_text()
+        };
         let showcmd = self.engine.showcmd();
         for id in [TabId::Mods, TabId::Plugins] {
             let hint = self.expand_hint(&crate::t!("hint.mods"));
@@ -298,6 +326,7 @@ impl Shell {
 
     fn help_lines_for(&mut self, id: TabId) -> Vec<String> {
         let chain = self.chain_for(id);
+        let addon_help = self.addon_help();
         let km = &self.km;
         let keys = |name: &str, n: usize| km.hint_keys(&chain, name, n);
         let mut out: Vec<String> = Vec::new();
@@ -317,6 +346,8 @@ impl Shell {
             crate::t!("help.help")
         ));
         out.extend(GLOBAL_COMMANDS.iter().map(|id| crate::i18n::tr(id)));
+        out.push(crate::t!("help.cmd_addons"));
+        out.extend(addon_help);
         out.push(String::new());
         // 有効なキー割り当て
         let mut seen: Vec<&str> = Vec::new();
@@ -380,7 +411,7 @@ impl Shell {
                         Some(d) => format!("{n}  {}", crate::i18n::action_desc(d)),
                         None => n.clone(),
                     },
-                    Target::Lua(i) => format!("<Lua #{i}>"),
+                    Target::Lua(i) => self.target_label(*i),
                 };
                 lines.push(format!("  {:<18} {rhs}", notation_seq(&seq)));
             }
@@ -388,7 +419,7 @@ impl Shell {
         }
         lines.push(format!("<leader> = {}", self.km.leader.notation()));
         self.popup = Some(Popup {
-            title: crate::t!("popup.keymaps", tab = id.label()),
+            title: crate::t!("popup.keymaps", tab = self.tab_label(id)),
             lines,
             scroll: 0,
             kind: PopupKind::Text,

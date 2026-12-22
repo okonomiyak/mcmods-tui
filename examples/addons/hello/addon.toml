@@ -1,0 +1,4 @@
+name = "hello"
+version = "1.0.0"
+description = ":hello [名前] で挨拶とサーバー情報を表示する"
+author = "mcsrv-tui"

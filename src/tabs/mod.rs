@@ -30,6 +30,8 @@ pub enum TabId {
     Config,
     Server,
     Modrinth,
+    /// アドオンのタブ (`Shell::addon_tabs` の番号)。
+    Addon(u8),
 }
 
 impl TabId {
@@ -45,6 +47,8 @@ impl TabId {
             TabId::Config => crate::t!("tab.config"),
             TabId::Server => crate::t!("tab.server"),
             TabId::Modrinth => crate::t!("tab.modrinth"),
+            // 表示名は Shell::tab_label が持つ
+            TabId::Addon(_) => "addon".to_string(),
         }
     }
 }
@@ -125,6 +129,25 @@ pub enum ShellEffect {
     Ping {
         op: u64,
         req: Box<crate::server::status::PingReq>,
+    },
+    /// アドオンの `mcsrv.http`。
+    AddonHttp {
+        epoch: u64,
+        id: u64,
+        req: crate::addon::api::HttpReq,
+    },
+    /// アドオンの `mcsrv.exec` (作業フォルダはアドオンのフォルダ)。
+    AddonExec {
+        epoch: u64,
+        id: u64,
+        argv: Vec<String>,
+        cwd: PathBuf,
+    },
+    /// アドオンのログイベント用の latest.log の追従。
+    AddonTail {
+        epoch: u64,
+        path: PathBuf,
+        tail: crate::addon::Tail,
     },
     /// コマンドの送信 (送信先は Shell が決めて ServerWrite / RconSend に置き換える)。
     Send { lines: Vec<String> },
