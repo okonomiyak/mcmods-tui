@@ -234,6 +234,13 @@ impl ProcManager {
                     emit(ServerMsg::Rcon { op, result });
                 });
             }
+            ShellEffect::LoadIds { dir, mc } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    let ids = crate::completion::ids::load(&dir, mc.as_deref());
+                    emit(ServerMsg::Ids(Box::new(ids)));
+                });
+            }
             ShellEffect::JavaCheck { java } => {
                 let emit = emit.clone();
                 std::thread::spawn(move || emit(ServerMsg::Java(java_version(&java))));

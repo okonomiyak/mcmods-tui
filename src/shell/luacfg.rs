@@ -68,6 +68,8 @@ impl Shell {
             self.sd.lua_mcstatus = sh.options.get("mcstatus_api").cloned();
             self.sd.lua_mcsrvstat = sh.options.get("mcsrvstat_api").cloned();
             self.sd.lua_ip = sh.options.get("ip_api").cloned();
+            self.srv.completion.enabled =
+                sh.options.get("completion").map(String::as_str) != Some("false");
             (sh.lang.clone(), std::mem::take(&mut sh.errors))
         };
         crate::i18n::install(lang.clone());

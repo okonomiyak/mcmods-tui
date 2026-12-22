@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod app;
+pub mod completion;
 pub mod event;
 pub mod export;
 pub mod i18n;

@@ -822,6 +822,13 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "--- 起動: {0} ---",
         "--- Started: {0} ---",
     ),
+    ("completion.online", "参加中", "online"),
+    ("completion.selector", "セレクタ", "selector"),
+    (
+        "server.completion_help",
+        "  入力中の候補: Tab / Ctrl-n 次、Shift-Tab / Ctrl-p 前 (Enter は入力欄の文字をそのまま送る)",
+        "  While typing: Tab / Ctrl-n next, Shift-Tab / Ctrl-p previous (Enter sends the line as typed)",
+    ),
     ("server.starting", "起動しています…", "Starting…"),
     (
         "server.starting_up_please_wait",
@@ -933,8 +940,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "server.typing_enter_send_esc",
-        "入力中: Enter:送信 Esc:戻る ↑/↓:履歴 Ctrl-u:消去",
-        "Typing: Enter:send Esc:back ↑/↓:history Ctrl-u:clear",
+        "入力中: Enter:送信 Tab:補完 Esc:戻る ↑/↓:履歴 Ctrl-u:消去",
+        "Typing: Enter:send Tab:complete Esc:back ↑/↓:history Ctrl-u:clear",
     ),
     (
         "server.start_stop_input_search",

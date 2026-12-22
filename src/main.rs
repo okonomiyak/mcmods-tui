@@ -128,6 +128,7 @@ async fn main() -> Result<()> {
     }
 
     let mut terminal = ratatui::init();
+    bracketed_paste(true);
     let result = run(
         &mut terminal,
         &mut shell,
@@ -138,8 +139,21 @@ async fn main() -> Result<()> {
         cli.image_protocol,
     )
     .await;
+    bracketed_paste(false);
     ratatui::restore();
     result
+}
+
+/// 貼り付けをキー入力と区別して受け取る (対応していない端末では何も起きない)。
+fn bracketed_paste(on: bool) {
+    use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+    use ratatui::crossterm::execute;
+    let mut out = std::io::stdout();
+    let _ = if on {
+        execute!(out, EnableBracketedPaste)
+    } else {
+        execute!(out, DisableBracketedPaste)
+    };
 }
 
 struct Cfgs {
@@ -304,6 +318,7 @@ fn run_editor_suspended(
     let command = mcsrv_tui::server::config::editor_command(&|k| std::env::var(k).ok());
     // 入力スレッドを止めてから端末を戻す (エディタのキー入力を横取りしない)
     gate.pause();
+    bracketed_paste(false);
     let res = match ratatui::try_restore() {
         Ok(()) => mcsrv_tui::server::config::run_editor(&command, path),
         Err(e) => Err(mcsrv_tui::i18n::tr_args(
@@ -321,6 +336,7 @@ fn run_editor_suspended(
             )));
         }
     }
+    bracketed_paste(true);
     let _ = terminal.clear();
     gate.resume();
     let _ = tx.send(AppEvent::Config(
@@ -584,6 +600,7 @@ impl Tasks {
             | ShellEffect::ServerKill
             | ShellEffect::RconSend { .. }
             | ShellEffect::Send { .. }
+            | ShellEffect::LoadIds { .. }
             | ShellEffect::JavaCheck { .. }
             | ShellEffect::TailLoad { .. }
             | ShellEffect::TailPoll { .. }

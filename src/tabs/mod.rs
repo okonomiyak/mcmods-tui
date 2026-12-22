@@ -128,6 +128,8 @@ pub enum ShellEffect {
     },
     /// コマンドの送信 (送信先は Shell が決めて ServerWrite / RconSend に置き換える)。
     Send { lines: Vec<String> },
+    /// 予測変換の ID を jar から読む。
+    LoadIds { dir: PathBuf, mc: Option<String> },
     /// `<java> -version` を実行する。
     JavaCheck { java: String },
     /// 起動中サーバーの latest.log の読み込み (コンソールの表示用)。

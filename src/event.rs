@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::CheckMsg;
@@ -96,6 +96,20 @@ impl InputGate {
     }
 }
 
+/// 貼り付けた文字列をキー入力にする。タブは空白にして、補完のキーにならないようにする。
+pub fn paste_keys(s: &str) -> Vec<KeyEvent> {
+    s.replace("\r\n", "\n")
+        .chars()
+        .filter_map(|c| match c {
+            '\n' | '\r' => Some(KeyCode::Enter),
+            '\t' => Some(KeyCode::Char(' ')),
+            c if c.is_control() => None,
+            c => Some(KeyCode::Char(c)),
+        })
+        .map(KeyEvent::from)
+        .collect()
+}
+
 /// 端末入力を読み取って送るスレッドを起動する。
 pub fn spawn_input_thread(tx: UnboundedSender<AppEvent>, gate: Arc<InputGate>) {
     std::thread::spawn(move || {
@@ -117,11 +131,12 @@ pub fn spawn_input_thread(tx: UnboundedSender<AppEvent>, gate: Arc<InputGate>) {
             };
             let out = match ev {
                 // Windows では Release も届くので Press のみ扱う
-                Event::Key(k) if k.kind == KeyEventKind::Press => AppEvent::Key(k),
-                Event::Resize(..) => AppEvent::Resize,
+                Event::Key(k) if k.kind == KeyEventKind::Press => vec![AppEvent::Key(k)],
+                Event::Resize(..) => vec![AppEvent::Resize],
+                Event::Paste(s) => paste_keys(&s).into_iter().map(AppEvent::Key).collect(),
                 _ => continue,
             };
-            if tx.send(out).is_err() {
+            if out.into_iter().any(|e| tx.send(e).is_err()) {
                 break;
             }
         }

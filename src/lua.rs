@@ -240,15 +240,20 @@ impl LuaHost {
         let s = shared.clone();
         api.set(
             "set_option",
-            lua.create_function(move |lua, (name, value): (String, String)| {
-                if matches!(
-                    name.as_str(),
-                    "mclogs_api" | "modrinth_api" | "mcstatus_api" | "mcsrvstat_api" | "ip_api"
-                ) {
-                    s.borrow_mut().options.insert(name, value);
-                } else {
-                    record(lua, &s, crate::t!("lua.err.option", name = name));
-                }
+            lua.create_function(move |lua, (name, value): (String, Value)| {
+                let value = match (name.as_str(), value) {
+                    // 真偽値の設定は "true" / "false" にして持つ
+                    ("completion", Value::Boolean(b)) => b.to_string(),
+                    (
+                        "mclogs_api" | "modrinth_api" | "mcstatus_api" | "mcsrvstat_api" | "ip_api",
+                        Value::String(v),
+                    ) => v.to_string_lossy().to_string(),
+                    _ => {
+                        record(lua, &s, crate::t!("lua.err.option", name = name));
+                        return Ok(());
+                    }
+                };
+                s.borrow_mut().options.insert(name, value);
                 Ok(())
             })?,
         )?;
