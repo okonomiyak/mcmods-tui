@@ -825,6 +825,13 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
   modrinth.prev_version    [                      前のバージョンを選ぶ
   modrinth.back            <Esc> h                結果の一覧へ戻る```
 
+## アドオン
+
+Lua でコマンド、イベント、タイマー、独自タブなどを足せます。
+`mcsrv-tui --new-addon my-addon` でひな形を作り、`:addons` で管理します。
+アドオンは設定フォルダの `mcsrv-tui/addons/` からだけ読み込み、**信頼できるコードとして実行されます**
+(サンドボックスはありません)。詳しくは [docs/addons.md](docs/addons.md)、例は [examples/addons/](examples/addons/) を見てください。
+
 ## 開発
 
 手元のチェックアウトをビルドして、開発用のコマンド `mcsrv-tui-dev` として登録できます

@@ -1,5 +1,6 @@
 //! Minecraft サーバーディレクトリを管理する TUI のライブラリ部分。
 
+pub mod addon;
 pub mod api;
 pub mod app;
 pub mod event;

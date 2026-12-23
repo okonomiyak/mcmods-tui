@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use super::{Shell, ShellEffect};
-use crate::lua::{Cmd, LuaHost};
-use crate::tabs::{Sender, TabId};
+use crate::lua::LuaHost;
+use crate::tabs::TabId;
 
 pub fn tab_key(t: TabId) -> &'static str {
     match t {
@@ -18,6 +18,7 @@ pub fn tab_key(t: TabId) -> &'static str {
         TabId::Config => "config",
         TabId::Server => "server",
         TabId::Modrinth => "modrinth",
+        TabId::Addon(_) => "addon",
     }
 }
 
@@ -40,9 +41,24 @@ impl Shell {
     fn reload_lua(&mut self) {
         crate::i18n::install(crate::i18n::Lang::default());
         let mut host = LuaHost::new(self.lua_path.clone(), self.lua_explicit);
-        host.shared.borrow_mut().tabs = self.tabs.iter().map(|t| tab_key(*t)).collect();
+        // アドオンのタブは作り直す。開いていたタブは名前で戻す
+        let active = self.tab_name(self.active_tab());
+        self.addons.tabs.clear();
+        self.tabs.retain(|t| !matches!(t, TabId::Addon(_)));
+        self.active = self.active.min(self.tabs.len() - 1);
+        host.shared.borrow_mut().tabs = self.tabs.iter().map(|t| self.tab_name(*t)).collect();
+        self.prepare_host(&mut host);
+        if let Some(p) = self.lua_path.as_deref().and_then(|p| p.parent()) {
+            host.shared.borrow_mut().reg.config_dir = p.to_path_buf();
+        }
         host.load_file();
+        self.load_addons(&mut host);
+        self.engine.reset();
         self.adopt_lua(host);
+        self.addons_loaded();
+        if let Some(i) = self.tabs.iter().position(|t| self.tab_name(*t) == active) {
+            self.active = i;
+        }
     }
 
     /// Lua 側の状態 (キーマップ・言語・エラー) を Shell へ反映する。
@@ -51,10 +67,13 @@ impl Shell {
         self.lua = Some(host);
     }
 
-    fn pull_lua(&mut self, host: &LuaHost) {
+    pub(super) fn pull_lua(&mut self, host: &LuaHost) {
         let (lang, errors) = {
             let mut sh = host.shared.borrow_mut();
-            self.km = sh.km.clone();
+            if self.km != sh.km {
+                self.km = sh.km.clone();
+                self.engine.reset();
+            }
             self.modrinth.base = sh
                 .options
                 .get("modrinth_api")
@@ -74,7 +93,6 @@ impl Shell {
         if self.lang_global {
             crate::i18n::install_global(lang);
         }
-        self.engine.reset();
         self.report_lua_errors(errors);
     }
 
@@ -96,36 +114,10 @@ impl Shell {
 
     /// キーに割り当てた Lua 関数を呼ぶ。
     pub(super) fn run_lua_binding(&mut self, id: usize, count: Option<usize>) -> Vec<ShellEffect> {
-        let Some(mut host) = self.lua.take() else {
-            return Vec::new();
-        };
-        let tab = self.active_tab();
-        let selection = self.selection_names(tab);
-        {
-            let mut sh = host.shared.borrow_mut();
-            sh.km = self.km.clone();
-            sh.sender_ok = self.sender() != Sender::None;
-            sh.tabs = self.tabs.iter().map(|t| tab_key(*t)).collect();
-        }
-        host.call(id, count, tab_key(tab), &selection);
-        let queue = std::mem::take(&mut host.shared.borrow_mut().queue);
-        self.pull_lua(&host);
-        self.lua = Some(host);
-        let mut fx = Vec::new();
-        for cmd in queue {
-            match cmd {
-                Cmd::Send(line) => {
-                    fx.extend(self.route(vec![ShellEffect::Send { lines: vec![line] }]));
-                }
-                Cmd::Notify(msg, err) => {
-                    self.log_message(msg.clone(), err);
-                    self.set_message(msg, err);
-                }
-                Cmd::Action(name, c) => fx.extend(self.run_action(&name, c)),
-                Cmd::Tab(i) => fx.extend(self.goto_tab(i)),
-            }
-        }
-        fx
+        let tab = self.tab_name(self.active_tab());
+        let selection = self.selection_names(self.active_tab());
+        self.with_lua(|host| host.call(id, count, &tab, &selection));
+        Vec::new()
     }
 
     fn selection_names(&mut self, tab: TabId) -> Vec<String> {

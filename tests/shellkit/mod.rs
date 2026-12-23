@@ -130,7 +130,10 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
             | ShellEffect::FifoWrite { .. }
             | ShellEffect::JournalStart { .. }
             | ShellEffect::JournalStop
-            | ShellEffect::Ping { .. } => None,
+            | ShellEffect::Ping { .. }
+            | ShellEffect::AddonHttp { .. }
+            | ShellEffect::AddonExec { .. }
+            | ShellEffect::AddonTail { .. } => None,
             ShellEffect::Mods(Effect::Reload) => {
                 let result = scan_dir(&sh.mods.dir).map_err(|e| format!("{e:#}"));
                 Some(AppEvent::Scanned {

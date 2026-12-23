@@ -93,6 +93,21 @@ pub enum ServerMsg {
     },
     /// 疎通確認の結果。
     Ping(Box<crate::server::status::PingResult>),
+    AddonHttp {
+        epoch: u64,
+        id: u64,
+        res: crate::addon::api::HttpRes,
+    },
+    AddonExec {
+        epoch: u64,
+        id: u64,
+        res: crate::addon::api::ExecRes,
+    },
+    AddonTail {
+        epoch: u64,
+        tail: crate::addon::Tail,
+        lines: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -721,6 +736,10 @@ impl ServerTab {
             },
             ServerMsg::Java(r) => self.java = Some(r),
             ServerMsg::SdStatus { .. } | ServerMsg::SdDetected(_) | ServerMsg::Ping(_) => {}
+            // Shell が処理する
+            ServerMsg::AddonHttp { .. }
+            | ServerMsg::AddonExec { .. }
+            | ServerMsg::AddonTail { .. } => {}
             ServerMsg::SdDone { result, .. } => {
                 let disp = self
                     .sd_busy

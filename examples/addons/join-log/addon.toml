@@ -1,0 +1,4 @@
+name = "join-log"
+version = "1.0.0"
+description = "参加と退出を記録してタブに表示する"
+author = "mcsrv-tui"

@@ -1,0 +1,4 @@
+name = "auto-announce"
+version = "1.0.0"
+description = "起動中のサーバーに定期的にお知らせを流す"
+author = "mcsrv-tui"

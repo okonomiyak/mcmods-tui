@@ -32,6 +32,8 @@ pub struct ProcManager {
     cur: Option<Running>,
     /// 動いている `journalctl -f` の中止フラグ。
     journal: Option<Arc<AtomicBool>>,
+    /// 実行中のアドオンの `exec`。
+    exec: crate::addon::io::Children,
 }
 
 /// 出力を 1 行ずつ読む (UTF-8 でなくても落ちない)。
@@ -319,9 +321,45 @@ impl ProcManager {
                     ))));
                 });
             }
+            ShellEffect::AddonHttp { epoch, id, req } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    let res = crate::addon::io::http(req);
+                    emit(ServerMsg::AddonHttp { epoch, id, res });
+                });
+            }
+            ShellEffect::AddonExec {
+                epoch,
+                id,
+                argv,
+                cwd,
+            } => {
+                let (emit, children) = (emit.clone(), self.exec.clone());
+                std::thread::spawn(move || {
+                    use crate::addon::io;
+                    let res = io::exec(&argv, &cwd, &children, io::EXEC_TIMEOUT);
+                    emit(ServerMsg::AddonExec { epoch, id, res });
+                });
+            }
+            ShellEffect::AddonTail { epoch, path, tail } => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    let (tail, lines) = tail.poll(&path);
+                    emit(ServerMsg::AddonTail { epoch, tail, lines });
+                });
+            }
             other => return Some(other),
         }
         None
+    }
+}
+
+impl ProcManager {
+    /// アドオンが起動して残っているプロセスを止める (終了時)。
+    pub fn kill_exec(&self) {
+        if let Ok(c) = self.exec.lock() {
+            c.iter().for_each(|p| crate::addon::io::kill(*p));
+        }
     }
 }
 

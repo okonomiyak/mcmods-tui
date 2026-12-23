@@ -954,7 +954,7 @@ pub enum Target {
     Lua(usize),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Keymap {
     maps: HashMap<String, Vec<(Vec<Key>, Target)>>,
     pub leader: Key,
@@ -1027,6 +1027,20 @@ impl Keymap {
         let before = v.len();
         v.retain(|(s, _)| *s != seq);
         Ok(v.len() != before)
+    }
+
+    pub fn get_exact(&self, ctx: &str, seq: &[Key]) -> Option<Target> {
+        let v = self.maps.get(ctx)?;
+        v.iter().find(|(s, _)| s == seq).map(|(_, t)| t.clone())
+    }
+
+    /// `seq` の割り当てを `target` (None は割り当て無し) に戻す。
+    pub fn restore(&mut self, ctx: &str, seq: &[Key], target: Option<Target>) {
+        let v = self.maps.entry(ctx.to_string()).or_default();
+        v.retain(|(s, _)| s != seq);
+        if let Some(t) = target {
+            v.push((seq.to_vec(), t));
+        }
     }
 
     pub fn list(&self, ctx: &str) -> Vec<(Vec<Key>, Target)> {
