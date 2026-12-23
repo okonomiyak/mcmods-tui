@@ -795,15 +795,19 @@ impl Shell {
                 self.worlds.on_console(text, &mut out);
             }
             ServerMsg::Rcon {
-                result: Ok(list), ..
-            } => {
+                op,
+                result: Ok(list),
+            } if *op != crate::completion::HELP_OP => {
                 for (_, reply) in list {
                     for l in reply.lines() {
                         self.worlds.on_console(l, &mut out);
                     }
                 }
             }
-            ServerMsg::Rcon { result: Err(_), .. } | ServerMsg::Notice { .. } => {
+            ServerMsg::Rcon { op, result: Err(_) } if *op != crate::completion::HELP_OP => {
+                self.worlds.on_command_failed(&mut out);
+            }
+            ServerMsg::Notice { .. } => {
                 self.worlds.on_command_failed(&mut out);
             }
             _ => {}

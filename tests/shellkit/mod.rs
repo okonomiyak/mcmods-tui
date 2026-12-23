@@ -122,6 +122,7 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
             | ShellEffect::ServerKill
             | ShellEffect::RconSend { .. }
             | ShellEffect::Send { .. }
+            | ShellEffect::LoadIds { .. }
             | ShellEffect::JavaCheck { .. }
             | ShellEffect::TailLoad { .. }
             | ShellEffect::TailPoll { .. }

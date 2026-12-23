@@ -124,7 +124,12 @@ fn external_server_with_rcon_tails_the_log_and_sends_commands() {
     sk(&mut sh, "say hi<CR>");
     assert!(pump(&mut sh, 5000, |s| console_has(s, "[RCON] ok: say hi")));
     assert!(console_has(&sh, "[RCON] > say hi"));
-    assert_eq!(*m.cmds.lock().unwrap(), ["say hi"]);
+    // completion asks for `help` once on its own, without showing it
+    assert!(pump(&mut sh, 5000, |_| m.cmds.lock().unwrap().len() == 2));
+    let mut cmds = m.cmds.lock().unwrap().clone();
+    cmds.sort();
+    assert_eq!(cmds, ["help", "say hi"]);
+    assert!(!console_has(&sh, "[RCON] > help"));
     sk(&mut sh, "<Esc>");
 
     // the password is never rendered

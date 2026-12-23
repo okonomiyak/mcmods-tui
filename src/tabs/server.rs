@@ -16,6 +16,7 @@ use ratatui::widgets::{Block, Paragraph};
 
 use super::logview::lstyle;
 use super::{DrawCtx, Out, Pane, SdOut, Sender, ShellEffect, nav, scroll_into_view};
+use crate::completion::{Completer, HELP_OP};
 use crate::server::ServerInfo;
 use crate::server::launch::{Launch, java_warning, resolve};
 use crate::server::logs::{Classifier, FollowState, Loaded, Poll};
@@ -58,6 +59,8 @@ pub enum ServerMsg {
         op: u64,
         result: Result<Vec<(String, String)>, String>,
     },
+    /// 予測変換の ID (jar から)。
+    Ids(Box<crate::completion::Ids>),
     /// `java -version` の結果: (メジャー, 1 行目)。
     Java(Result<(u32, String), String>),
     TailLoaded {
@@ -173,6 +176,8 @@ pub struct ServerTab {
     search: Option<String>,
     // 入力
     pub input: Option<String>,
+    /// 入力の予測変換。
+    pub completion: Completer,
     history: Vec<String>,
     hist_pos: Option<usize>,
     sender: Sender,
@@ -351,6 +356,7 @@ impl ServerTab {
             xoff: 0,
             search: None,
             input: None,
+            completion: Completer::default(),
             history: Vec::new(),
             hist_pos: None,
             sender: Sender::None,
@@ -465,6 +471,7 @@ impl ServerTab {
                 s.1 = base;
             }
         }
+        self.completion.observe(&text);
         self.lines.push_back(ConsoleLine { text, segs });
         self.after_push();
     }
@@ -485,6 +492,7 @@ impl ServerTab {
         for l in lines {
             let text: String = crate::server::config::sanitize(&l.text);
             let st = lstyle(l.level);
+            self.completion.observe(&text);
             self.lines.push_back(ConsoleLine {
                 text: text.clone(),
                 segs: vec![(text, st)],
@@ -576,6 +584,7 @@ impl ServerTab {
         self.crash_baseline = latest_crash(&self.dir).map(|c| c.name);
         self.classifier = Classifier::default();
         self.follow = true;
+        self.completion.clear_online();
         self.push_sys(&crate::i18n::tr_args(
             "server.started",
             &[("0", (l.display).to_string())],
@@ -681,6 +690,7 @@ impl ServerTab {
                 }
                 self.starting = false;
                 self.child = None;
+                self.completion.clear_online();
                 let label = code.map_or(crate::t!("server.killed_by_signal").to_string(), |c| {
                     crate::i18n::tr_args("server.exit_code", &[("c", (c).to_string())])
                 });
@@ -716,9 +726,24 @@ impl ServerTab {
                 }
             }
             ServerMsg::Notice { text } => out.error(text),
+            ServerMsg::Ids(ids) => self.completion.set_ids(*ids),
+            // 黙って送った `help` は覚えるだけ
+            ServerMsg::Rcon {
+                op: HELP_OP,
+                result,
+            } => {
+                for (_, reply) in result.unwrap_or_default() {
+                    self.completion
+                        .add_commands(crate::completion::help_reply(&reply));
+                }
+            }
             ServerMsg::Rcon { result, .. } => match result {
                 Ok(list) => {
                     for (cmd, reply) in list {
+                        if cmd.trim_start_matches('/').starts_with("help") {
+                            self.completion
+                                .add_commands(crate::completion::help_reply(&reply));
+                        }
                         self.push_plain(
                             &format!("[RCON] > {cmd}"),
                             Style::new().fg(Color::LightCyan),
@@ -909,6 +934,7 @@ impl ServerTab {
         if line.is_empty() {
             return;
         }
+        self.completion.sent(&line);
         if self.history.last() != Some(&line) {
             self.history.push(line.clone());
         }
@@ -925,6 +951,21 @@ impl ServerTab {
 
     fn input_key(&mut self, key: KeyEvent, out: &mut Out) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let step = match key.code {
+            KeyCode::Tab => Some(true),
+            KeyCode::BackTab => Some(false),
+            KeyCode::Char('n') if ctrl => Some(true),
+            KeyCode::Char('p') if ctrl => Some(false),
+            _ => None,
+        };
+        if let Some(forward) = step {
+            if let Some(b) = &mut self.input {
+                self.completion.cycle(b, forward);
+            }
+            return;
+        }
+        // ほかのキーは、選んでいる候補を確定する
+        self.completion.reset();
         match key.code {
             KeyCode::Esc => {
                 self.input = None;
@@ -959,10 +1000,12 @@ impl ServerTab {
                     (_, Some(p)) if p + 1 >= n => {
                         self.hist_pos = None;
                         self.input = Some(String::new());
+                        self.completion.hide();
                         return;
                     }
                     (_, Some(p)) => p + 1,
                 };
+                self.completion.hide();
                 self.hist_pos = Some(pos);
                 self.input = Some(self.history[pos].clone());
             }
@@ -972,6 +1015,34 @@ impl ServerTab {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 入力モードに入るとき: 候補の材料をそろえる。
+    fn start_completion(&mut self, out: &mut Out) {
+        if !self.completion.enabled {
+            return;
+        }
+        let mc = self.info.mc_version.clone();
+        self.completion.open(&self.dir, mc.as_deref());
+        if !std::mem::replace(&mut self.completion.ids_requested, true) {
+            out.effects.push(ShellEffect::LoadIds {
+                dir: self.dir.clone(),
+                mc,
+            });
+        }
+        // 標準入力や FIFO には自動で送らない (コンソールに出てしまう)
+        if out.sender == Sender::Rcon
+            && !self.completion.help_requested
+            && let Some((port, password)) = crate::server::rcon::settings(&self.dir)
+        {
+            self.completion.help_requested = true;
+            out.effects.push(ShellEffect::RconSend {
+                op: HELP_OP,
+                port,
+                password,
+                lines: vec!["help".into()],
+            });
         }
     }
 
@@ -1114,6 +1185,7 @@ impl Pane for ServerTab {
                 if out.sender.available() {
                     self.input = Some(String::new());
                     self.hist_pos = None;
+                    self.start_completion(out);
                 } else {
                     out.error(crate::t!("server.no_way_to_send"));
                 }
@@ -1247,6 +1319,7 @@ impl Pane for ServerTab {
             crate::t!("server.restart_stop_then_start"),
             crate::t!("server.startcmd_show_the_start"),
             crate::t!("server.while_typing_enter_send"),
+            crate::t!("server.completion_help"),
             crate::t!("server.start_command_mcsrv_tui"),
             crate::t!("server.otherwise_auto_detected_run"),
             crate::t!("server.sender_started_by_us"),
@@ -1336,12 +1409,22 @@ impl Pane for ServerTab {
         if let Some(buf) = &self.input
             && inp.height > 0
         {
-            let t = format!("> {buf}");
+            // 長いときは末尾 (カーソルの位置) が見えるようにする
+            let room = (inp.width as usize).saturating_sub(3);
+            let mut shown = buf.as_str();
+            while Span::raw(shown).width() > room {
+                let mut it = shown.chars();
+                it.next();
+                shown = it.as_str();
+            }
+            let t = format!("> {shown}");
             let x = inp.x + Line::from(t.clone()).width().min(inp.width as usize) as u16;
             f.render_widget(Paragraph::new(t).style(Style::new().fg(Color::Yellow)), inp);
             if x < inp.x + inp.width {
                 f.set_cursor_position((x, inp.y));
             }
+            // 候補は入力欄より上だけに出す
+            self.completion.draw(f, body, buf, x);
         }
     }
 }
