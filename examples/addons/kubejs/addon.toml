@@ -1,0 +1,4 @@
+name = "kubejs"
+version = "0.1.0"
+description = "KubeJS のスクリプト管理 (一覧・編集・再読込・エラー表示) / KubeJS helper"
+author = "mcsrv-tui"

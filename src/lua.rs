@@ -40,6 +40,10 @@ pub enum Cmd {
     /// 送らずに結果を返す (`--offline` など)。
     HttpDone(u64, crate::addon::api::HttpRes),
     Exec(u64, Vec<String>),
+    /// アドオンのタブの選択行 (0 始まり)。
+    Select(u64, usize),
+    /// エディタでファイルを開く (返り先, パス, 行)。
+    Edit(u64, std::path::PathBuf, Option<usize>),
 }
 
 pub struct Shared {
@@ -185,7 +189,13 @@ impl LuaHost {
         let s = shared.clone();
         api.set(
             "lang",
-            lua.create_function(move |lua, name: String| {
+            lua.create_function(move |lua, name: Option<String>| {
+                // 引数なしは、いまの言語を返す
+                let Some(name) = name else {
+                    let cur = s.borrow().lang.name.clone();
+                    // 指定がなければ日本語
+                    return Ok(Some(if cur.is_empty() { "ja".into() } else { cur }));
+                };
                 let known = s.borrow().lang.is_known_lang(&name);
                 if known {
                     s.borrow_mut().lang.name = name;
@@ -194,7 +204,7 @@ impl LuaHost {
                 } else {
                     record(lua, &s, crate::t!("lua.err.lang", name = name));
                 }
-                Ok(())
+                Ok(None)
             })?,
         )?;
 

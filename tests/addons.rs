@@ -365,3 +365,61 @@ fn confirm_ignores_keys_typed_as_it_appears() {
     assert!(messages(&sh).contains("answer:true"));
     assert!(sh.addon_prompt_active().is_none());
 }
+
+#[test]
+fn row_context_select_and_editor_line() {
+    let e = Env::new();
+    let target = e.server().join("logs/x.txt");
+    fs::write(&target, "a\nb\nc\n").unwrap();
+    addon(
+        &e.addons(),
+        "rows",
+        &format!(
+            "local tab\n\
+             tab = mcsrv.ui.tab({{ id = 'main', title = 'Rows',\n\
+               render = function() return {{ 'one', 'two', 'three', 'four' }} end,\n\
+               on_key = function(key, ctx)\n\
+                 mcsrv.notify(key .. ' row=' .. tostring(ctx.row) .. ' count=' .. tostring(ctx.count))\n\
+                 if key == 's' then tab:select(4) end\n\
+                 if key == 'o' then\n\
+                   mcsrv.ui.edit('{}', {{ line = 3 }}, function(ok) mcsrv.notify('edited ' .. tostring(ok)) end)\n\
+                 end\n\
+               end }})\n\
+             mcsrv.after(1, function() mcsrv.ui.edit('{}') end)",
+            target.display(),
+            target.display()
+        ),
+    );
+    let mut sh = e.shell(None);
+    open_tab(&mut sh, "Rows");
+    render(&mut sh, 80, 20);
+    sk(&mut sh, "j3w");
+    assert!(
+        messages(&sh).contains("w row=2 count=3"),
+        "{}",
+        messages(&sh)
+    );
+    sk(&mut sh, "sw");
+    assert!(
+        messages(&sh).contains("w row=4 count=nil"),
+        "{}",
+        messages(&sh)
+    );
+
+    // エディタは画面側で開くので、効果に行番号が入る
+    let fx = sh.handle_key(ratatui::crossterm::event::KeyEvent::from(
+        ratatui::crossterm::event::KeyCode::Char('o'),
+    ));
+    assert!(
+        fx.iter().any(|f| matches!(
+            f,
+            mcsrv_tui::tabs::ShellEffect::AddonEdit { path, line: Some(3), .. } if *path == target
+        )),
+        "{fx:?}"
+    );
+    run_effects(&mut sh, fx);
+    assert!(messages(&sh).contains("edited true"), "{}", messages(&sh));
+
+    // タイマーからは開けない
+    assert!(pump(&mut sh, 4000, |s| messages(s).contains("ui.edit")));
+}

@@ -248,7 +248,21 @@ async fn run(
         for ev in batch {
             for e in shell.handle_event(ev) {
                 if let ShellEffect::RunEditor { path } = e {
-                    run_editor_suspended(terminal, &gate, &path, &tx);
+                    let res = run_editor_suspended(terminal, &gate, &path, None, &tx);
+                    let _ = tx.send(AppEvent::Config(
+                        mcsrv_tui::tabs::config::ConfigMsg::EditorDone(res),
+                    ));
+                } else if let ShellEffect::AddonEdit {
+                    epoch,
+                    id,
+                    path,
+                    line,
+                } = e
+                {
+                    let res = run_editor_suspended(terminal, &gate, &path, line, &tx);
+                    let _ = tx.send(AppEvent::Server(
+                        mcsrv_tui::tabs::server::ServerMsg::AddonEdit { epoch, id, res },
+                    ));
                 } else if let ShellEffect::Clipboard(text) = e {
                     // OSC 52 (対応していない端末では無視される)
                     use std::io::Write;
@@ -346,13 +360,14 @@ fn run_editor_suspended(
     terminal: &mut ratatui::DefaultTerminal,
     gate: &InputGate,
     path: &std::path::Path,
+    line: Option<usize>,
     tx: &UnboundedSender<AppEvent>,
-) {
+) -> Result<(), String> {
     let command = mcsrv_tui::server::config::editor_command(&|k| std::env::var(k).ok());
     // 入力スレッドを止めてから端末を戻す (エディタのキー入力を横取りしない)
     gate.pause();
     let res = match ratatui::try_restore() {
-        Ok(()) => mcsrv_tui::server::config::run_editor(&command, path),
+        Ok(()) => mcsrv_tui::server::config::run_editor_at(&command, path, line),
         Err(e) => Err(mcsrv_tui::i18n::tr_args(
             "main.cannot_restore_the_terminal",
             &[("e", (e).to_string())],
@@ -370,9 +385,7 @@ fn run_editor_suspended(
     }
     let _ = terminal.clear();
     gate.resume();
-    let _ = tx.send(AppEvent::Config(
-        mcsrv_tui::tabs::config::ConfigMsg::EditorDone(res),
-    ));
+    res
 }
 
 #[derive(Default)]
@@ -624,7 +637,7 @@ impl Tasks {
             // 端末への書き込みが必要なので run() 側で処理する
             ShellEffect::Clipboard(_) => {}
             // 端末の退避が必要なので run() 側で処理する
-            ShellEffect::RunEditor { .. } => {}
+            ShellEffect::RunEditor { .. } | ShellEffect::AddonEdit { .. } => {}
             // サーバー関連は ProcManager が処理済み
             ShellEffect::ServerStart { .. }
             | ShellEffect::ServerWrite { .. }

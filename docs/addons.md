@@ -64,6 +64,7 @@ min_version = "0.1.0"  # 省略可。必要な mcsrv-tui の最低バージョ�
 完成した例は [`examples/addons/`](../examples/addons/) にあります
 (`hello`: コマンドとポップアップ、`join-log`: 参加記録タブ、`auto-announce`: 定期お知らせ)。
 使うにはフォルダごと `addons/` にコピーしてください。
+KubeJS を使うサーバー向けの [`kubejs`](../examples/addons/kubejs/README.md) アドオンもあります。
 
 ## 管理
 
@@ -92,6 +93,7 @@ min_version = "0.1.0"  # 省略可。必要な mcsrv-tui の最低バージョ�
 
 `init.lua` で使える `mcsrv.keymap` `mcsrv.send` `mcsrv.notify` `mcsrv.action` `mcsrv.tab` `mcsrv.set_option`
 `mcsrv.lang` などもそのまま使えます (README の「設定 (Lua)」)。
+`mcsrv.lang()` を引数なしで呼ぶと、いまの言語 (`"ja"` / `"en"` / 自作言語名) が返ります。
 下の API は `init.lua` からも使えます。
 
 ### アドオンの情報
@@ -144,14 +146,19 @@ h:cancel()
 ```lua
 local tab = mcsrv.ui.tab({ id = "main", title = "名前", hint = "下部の説明",
   render = function(ctx) return rows end,   -- ctx.width, ctx.height
-  on_key = function(key) end })             -- "r" "<CR>" "<C-d>" など
+  on_key = function(key, ctx) end })        -- "r" "<CR>" "<C-d>" など
 tab:refresh()
+tab:select(3)   -- 3 行目を選ぶ
 ```
 
 `render` の戻り値は行の配列です。各行は文字列か、`{ {"文字", fg = "green", bold = true}, ... }` です。
 `render` はタブを開いたとき、大きさが変わったとき、`refresh()` のときだけ呼びます。
 移動 (`j` `k` `Ctrl-d` など)、検索 (`/` `n` `N`)、`gg` `G` は mcsrv-tui が処理し、それ以外のキーが `on_key` に届きます。
 制御文字やエスケープ列は取り除きます。
+
+`on_key` の 2 つ目の引数は `{ row, count }` です。
+`row` は反転表示されている行の番号 (`render` が返した行を 1 から数えたもの。`\n` を含む文字列は行ごとに分けて数えます。行がなければ nil)、
+`count` はキーの前に打った数字です (なければ nil)。選択行は `refresh()` をまたいで同じ番号のままです。
 
 ```lua
 mcsrv.ui.popup(lines, { title = "題" })
@@ -160,6 +167,26 @@ mcsrv.ui.input("名前", function(text) end)   -- Esc で取り消すと nil
 ```
 
 確認と入力は、他の入力中はそれが終わってから表示します。
+
+```lua
+mcsrv.ui.edit(path, { line = 12 }, function(ok, err) end)   -- opts と fn は省略可
+```
+
+コンフィグ タブと同じ方法 (`$VISUAL` / `$EDITOR`) でエディタを開き、閉じたら `fn` を呼びます。`path` は絶対パスです。
+行番号は `vi` `vim` `nvim` `nano` `emacs` (`+N`) と `hx` (`path:N`) にだけ渡します。
+コマンド・キー・確認・入力の中からだけ呼べます (イベントやタイマーからはエラー)。
+入力中やポップアップ・確認の表示中は開かず、`fn(false, 理由)` になります。
+
+### ファイル
+
+```lua
+local list, truncated = mcsrv.fs.list(dir, { recursive = true })  -- 失敗は nil, err
+-- { { name, path, dir, link, size, mtime }, ... }   path は dir からの相対 ("/" 区切り)
+local ok, err = mcsrv.fs.mkdir(dir)                                -- 親フォルダもまとめて作る
+```
+
+`dir` は絶対パスです。パス順に並べます。シンボリックリンクはたどりません (`link = true` で 1 件として出ます)。
+5000 件・深さ 16 で打ち切り、そのときは 2 つ目の戻り値 (と `list.truncated`) が true になります。
 
 ### サーバーの情報 (読み取り専用)
 
