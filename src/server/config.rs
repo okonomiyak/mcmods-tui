@@ -1,6 +1,7 @@
 //! コンフィグビューア用の読み取り専用ロジック (ツリー・ファイル判定・簡易ハイライト)。
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -611,13 +612,36 @@ pub fn split_command(s: &str) -> Vec<String> {
 
 /// エディタを起動して終了を待つ (端末の退避・復帰は呼び出し側)。
 pub fn run_editor(command: &str, path: &Path) -> Result<(), String> {
+    run_editor_at(command, path, None)
+}
+
+/// 行の指定を受け付けるとわかっているエディタにだけ行番号を渡す。
+pub fn editor_target(program: &str, path: &Path, line: Option<usize>) -> Vec<OsString> {
+    // Windows の区切りも、どの OS でも扱えるようにする
+    let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = base.to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    match (line, name) {
+        (Some(n), "vi" | "vim" | "nvim" | "nano" | "emacs") => {
+            vec![format!("+{n}").into(), path.into()]
+        }
+        (Some(n), "hx") => {
+            let mut a = OsString::from(path);
+            a.push(format!(":{n}"));
+            vec![a]
+        }
+        _ => vec![path.into()],
+    }
+}
+
+pub fn run_editor_at(command: &str, path: &Path, line: Option<usize>) -> Result<(), String> {
     let parts = split_command(command);
     let Some((prog, args)) = parts.split_first() else {
         return Err(crate::t!("cfgfile.no_editor_specified"));
     };
     let status = std::process::Command::new(prog)
         .args(args)
-        .arg(path)
+        .args(editor_target(prog, path, line))
         .status()
         .map_err(|e| {
             crate::i18n::tr_args(
@@ -641,6 +665,24 @@ pub fn run_editor(command: &str, path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_is_passed_only_to_known_editors() {
+        let p = Path::new("/s/a.js");
+        let got = |prog: &str, line| {
+            editor_target(prog, p, line)
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        for prog in ["vi", "/usr/bin/nvim", "C:\\tools\\VIM.EXE", "nano", "emacs"] {
+            assert_eq!(got(prog, Some(7)), ["+7", "/s/a.js"], "{prog}");
+        }
+        assert_eq!(got("hx", Some(7)), ["/s/a.js:7"]);
+        assert_eq!(got("code", Some(7)), ["/s/a.js"]);
+        assert_eq!(got("notepad", Some(7)), ["/s/a.js"]);
+        assert_eq!(got("vim", None), ["/s/a.js"]);
+    }
 
     fn kinds(ext: &str, line: &str) -> Vec<(String, Kind)> {
         highlight(ext, line)

@@ -91,7 +91,7 @@ pub struct AddonTab {
     pattern: String,
     forward: bool,
     /// このタブが使わなかったキー (`on_key` に渡す)。
-    unhandled: Option<KeyEvent>,
+    unhandled: Option<(KeyEvent, Option<usize>)>,
 }
 
 impl AddonTab {
@@ -140,7 +140,7 @@ impl Pane for AddonTab {
             count,
         ) {
             Some(c) => self.cursor = c,
-            None => self.unhandled = Some(key),
+            None => self.unhandled = Some((key, count)),
         }
     }
     fn goto_line(&mut self, n: usize) {
@@ -491,6 +491,33 @@ impl Shell {
                         pending_d: false,
                     });
                 }
+                Cmd::Select(reg, row) => {
+                    if let Some(t) = self.addons.tabs.iter_mut().find(|t| t.reg == reg) {
+                        t.cursor = row;
+                    }
+                }
+                Cmd::Edit(id, path, line) => {
+                    let epoch = self.addons.epoch;
+                    // 入力中や確認の表示中は、画面を横取りしない
+                    let busy = self.quit_confirm
+                        || self.popup.is_some()
+                        || self.mclogs_confirm_text().is_some()
+                        || self.raw_state()
+                        || !self.addons.prompts.is_empty();
+                    if busy {
+                        let res = Err(crate::t!("addon.err.edit_busy"));
+                        self.addons
+                            .deferred
+                            .push(ServerMsg::AddonEdit { epoch, id, res });
+                    } else {
+                        self.addons.fx.push(ShellEffect::AddonEdit {
+                            epoch,
+                            id,
+                            path,
+                            line,
+                        });
+                    }
+                }
                 Cmd::Confirm(id, message) => self.push_prompt(id, message, None),
                 Cmd::Input(id, message) => self.push_prompt(id, message, Some(String::new())),
                 Cmd::Http(id, req) => {
@@ -730,6 +757,17 @@ impl Shell {
                     self.invoke_event(call, v);
                 }
             }
+            ServerMsg::AddonEdit { epoch, id, res } => {
+                if let Some(call) = self.pending_call(epoch, id) {
+                    let (ok, err) = match res {
+                        Ok(()) => (true, None),
+                        Err(e) => (false, Some(e)),
+                    };
+                    self.with_lua(|h| {
+                        h.invoke(call, false, (ok, err));
+                    });
+                }
+            }
             ServerMsg::AddonExec { epoch, id, res } => {
                 if let Some(call) = self.pending_call(epoch, id)
                     && let Some(v) = self
@@ -798,11 +836,14 @@ impl Shell {
     }
 
     /// タブが使わなかったキーを `on_key` に渡す。
-    pub(super) fn addon_key(&mut self, key: KeyEvent) {
+    pub(super) fn addon_key(&mut self, key: KeyEvent, count: Option<usize>) {
         let TabId::Addon(i) = self.active_tab() else {
             return;
         };
-        let Some(reg) = self.addon_tab(i).map(|t| t.reg) else {
+        let Some((reg, row)) = self.addon_tab(i).map(|t| {
+            let row = (!t.rows.is_empty()).then(|| t.cursor.min(t.rows.len() - 1) + 1);
+            (t.reg, row)
+        }) else {
             return;
         };
         let call = self
@@ -812,16 +853,20 @@ impl Shell {
         if let Some(call) = call {
             let name = notation_seq(&[Key::from_event(key)]);
             self.with_lua(|h| {
-                h.invoke(call, false, name);
+                let ctx = h.lua().create_table().ok()?;
+                ctx.set("row", row).ok()?;
+                ctx.set("count", count).ok()?;
+                h.invoke(call, false, (name, ctx));
+                Some(())
             });
         }
     }
 
     pub(super) fn addon_unhandled(&mut self) {
         if let TabId::Addon(i) = self.active_tab()
-            && let Some(k) = self.addon_tab_mut(i).and_then(|t| t.unhandled.take())
+            && let Some((k, count)) = self.addon_tab_mut(i).and_then(|t| t.unhandled.take())
         {
-            self.addon_key(k);
+            self.addon_key(k, count);
         }
     }
 

@@ -149,12 +149,13 @@ impl Shell {
             self.message = None;
         }
         let chain = self.chain_for(id);
+        let count = self.engine.count;
         let steps = self.engine.feed(&self.km, &chain, Key::from_event(key));
         let mut fx = Vec::new();
         for st in steps {
             match st {
                 Step::Run(t, count) => fx.extend(self.run_target(t, count)),
-                Step::Unmapped => self.addon_key(key),
+                Step::Unmapped => self.addon_key(key, count),
                 Step::Wait => {}
             }
         }

@@ -137,6 +137,13 @@ pub enum ShellEffect {
         req: crate::addon::api::HttpReq,
     },
     /// アドオンの `mcsrv.exec` (作業フォルダはアドオンのフォルダ)。
+    /// アドオンの `mcsrv.ui.edit` (画面を一時的に戻してエディタを開く)。
+    AddonEdit {
+        epoch: u64,
+        id: u64,
+        path: PathBuf,
+        line: Option<usize>,
+    },
     AddonExec {
         epoch: u64,
         id: u64,

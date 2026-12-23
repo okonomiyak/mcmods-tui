@@ -774,7 +774,8 @@ impl Shell {
         match msg {
             ServerMsg::AddonTail { .. }
             | ServerMsg::AddonHttp { .. }
-            | ServerMsg::AddonExec { .. } => {
+            | ServerMsg::AddonExec { .. }
+            | ServerMsg::AddonEdit { .. } => {
                 self.addon_message(msg);
                 return Vec::new();
             }

@@ -101,6 +101,12 @@ pub enum ServerMsg {
         id: u64,
         res: crate::addon::api::HttpRes,
     },
+    /// `mcsrv.ui.edit` のエディタが終わった。
+    AddonEdit {
+        epoch: u64,
+        id: u64,
+        res: Result<(), String>,
+    },
     AddonExec {
         epoch: u64,
         id: u64,
@@ -764,6 +770,7 @@ impl ServerTab {
             // Shell が処理する
             ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
+            | ServerMsg::AddonEdit { .. }
             | ServerMsg::AddonTail { .. } => {}
             ServerMsg::SdDone { result, .. } => {
                 let disp = self

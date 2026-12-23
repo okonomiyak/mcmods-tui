@@ -329,6 +329,21 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
                     ),
                 ))
             }
+            ShellEffect::AddonEdit {
+                epoch,
+                id,
+                path,
+                line,
+            } => {
+                let cmd = EDITOR.with(|c| c.borrow().clone());
+                Some(AppEvent::Server(
+                    mcsrv_tui::tabs::server::ServerMsg::AddonEdit {
+                        epoch,
+                        id,
+                        res: mcsrv_tui::server::config::run_editor_at(&cmd, &path, line),
+                    },
+                ))
+            }
             ShellEffect::ListLogs { generation, dir } => Some(AppEvent::Log {
                 generation,
                 msg: LogMsg::Sources(list_sources(&dir)),

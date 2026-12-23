@@ -2882,6 +2882,21 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "Stopped after {secs} seconds",
     ),
     (
+        "addon.err.abs_path",
+        "パスは絶対パスで指定してください",
+        "the path must be absolute",
+    ),
+    (
+        "addon.err.edit_context",
+        "ui.edit はコマンドやキー操作の中からだけ使えます",
+        "ui.edit only works from a command or a key",
+    ),
+    (
+        "addon.err.edit_busy",
+        "入力中や確認の表示中はエディタを開けません",
+        "cannot open the editor while typing or while a prompt is open",
+    ),
+    (
         "addon.err.argv",
         "argv は空でない文字列の配列にしてください",
         "argv must be a non-empty list of strings",

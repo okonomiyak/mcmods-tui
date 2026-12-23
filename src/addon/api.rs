@@ -821,6 +821,7 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<RefCell<Shared>>, api: &Table) -> 
             };
             let handle = lua.create_table()?;
             let s = s.clone();
+            let s2 = s.clone();
             handle.set(
                 "refresh",
                 lua.create_function(move |_, _: mlua::MultiValue| {
@@ -828,8 +829,57 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<RefCell<Shared>>, api: &Table) -> 
                     Ok(())
                 })?,
             )?;
+
+            handle.set(
+                "select",
+                lua.create_function(move |_, args: mlua::MultiValue| {
+                    // tab:select(n) と tab.select(n) のどちらでもよい
+                    let n = args.iter().find_map(|v| match v {
+                        Value::Integer(n) => Some(*n),
+                        Value::Number(n) => Some(*n as i64),
+                        _ => None,
+                    });
+                    if let Some(n) = n {
+                        let row = usize::try_from(n.saturating_sub(1)).unwrap_or(0);
+                        s2.borrow_mut().queue.push(Cmd::Select(reg, row));
+                    }
+                    Ok(())
+                })?,
+            )?;
             Ok(handle)
         })?,
+    )?;
+    let s = shared.clone();
+    ui.set(
+        "edit",
+        lua.create_function(
+            move |lua, (path, a, b): (String, Value, Option<Function>)| {
+                // edit(path, fn) と edit(path, {line=n}, fn)
+                let (line, f) = match a {
+                    Value::Function(f) => (None, Some(f)),
+                    Value::Table(t) => (t.get::<Option<usize>>("line")?, b),
+                    _ => (None, b),
+                };
+                let path = PathBuf::from(path);
+                if !path.is_absolute() {
+                    return err(crate::t!("addon.err.abs_path"));
+                }
+                if s.borrow().reg.limited {
+                    return err(crate::t!("addon.err.edit_context"));
+                }
+                let f = match f {
+                    Some(f) => f,
+                    None => lua.create_function(|_, _: mlua::MultiValue| Ok(()))?,
+                };
+                let key = lua.create_registry_value(f)?;
+                let mut sh = s.borrow_mut();
+                let Some(id) = pend(&mut sh, key) else {
+                    return err(crate::t!("addon.err.inflight", n = MAX_INFLIGHT));
+                };
+                sh.queue.push(Cmd::Edit(id, path, line.filter(|n| *n > 0)));
+                Ok(())
+            },
+        )?,
     )?;
     let s = shared.clone();
     ui.set(
@@ -962,6 +1012,8 @@ pub(crate) fn register(lua: &Lua, shared: &Rc<RefCell<Shared>>, api: &Table) -> 
             Ok(())
         })?,
     )?;
+
+    super::fs::register(lua, api)?;
 
     // store
     let store = lua.create_table()?;
