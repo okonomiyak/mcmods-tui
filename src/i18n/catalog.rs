@@ -2973,8 +2973,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "install.err.not_found",
-        "見つからないか、非公開です (404)",
-        "not found, or private (404)",
+        "見つからないか、非公開です (404)。/ を含むブランチは owner/repo@ref の形で指定してください",
+        "not found, or private (404); give a branch containing / as owner/repo@ref",
     ),
     (
         "install.err.status",
