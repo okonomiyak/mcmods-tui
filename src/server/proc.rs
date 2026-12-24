@@ -348,6 +348,13 @@ impl ProcManager {
                     emit(ServerMsg::AddonExec { epoch, id, res });
                 });
             }
+            ShellEffect::AddonInstall(job) => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    let done = crate::addon::install::run_job(*job);
+                    emit(ServerMsg::AddonInstall(Box::new(done)));
+                });
+            }
             ShellEffect::AddonTail { epoch, path, tail } => {
                 let emit = emit.clone();
                 std::thread::spawn(move || {

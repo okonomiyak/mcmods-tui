@@ -137,6 +137,8 @@ pub struct Shell {
     pub history_path: Option<PathBuf>,
     /// アドオン (タブ・イベント・確認など)。
     pub addons: Addons,
+    /// アドオンの取得元の基準 URL (テストで差し替える)。
+    pub addon_base: String,
     upload_confirm: Option<(String, String)>,
     upload_prompt: Option<String>,
     delete_confirm: Option<String>,
@@ -226,6 +228,7 @@ impl Shell {
             offline: opts.offline,
             history_path: None,
             addons: Addons::default(),
+            addon_base: crate::addon::install::CODELOAD.into(),
             upload_confirm: None,
             upload_prompt: None,
             delete_confirm: None,
@@ -775,7 +778,8 @@ impl Shell {
             ServerMsg::AddonTail { .. }
             | ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
-            | ServerMsg::AddonEdit { .. } => {
+            | ServerMsg::AddonEdit { .. }
+            | ServerMsg::AddonInstall(_) => {
                 self.addon_message(msg);
                 return Vec::new();
             }
@@ -883,6 +887,13 @@ impl Shell {
     }
 
     fn list_key(&mut self, id: TabId, key: KeyEvent) -> Vec<ShellEffect> {
+        if key.code == KeyCode::Tab && self.list_app(id).mode == Mode::Command {
+            let text = self.list_app(id).input.clone();
+            if let Some(done) = self.complete_addon(&text) {
+                self.list_app(id).input = done;
+            }
+            return Vec::new();
+        }
         if self.multi_tab() {
             let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
             let m = self.list_app(id);
@@ -1109,6 +1120,16 @@ impl Shell {
     }
 
     fn input_key(&mut self, key: KeyEvent, mut out: Out) -> Vec<ShellEffect> {
+        if key.code == KeyCode::Tab
+            && let Some(inp) = &self.input
+            && inp.kind == InputKind::Command
+        {
+            let text = inp.text.clone();
+            if let (Some(done), Some(inp)) = (self.complete_addon(&text), self.input.as_mut()) {
+                inp.text = done;
+            }
+            return Vec::new();
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(inp) = self.input.as_mut() else {
             return Vec::new();

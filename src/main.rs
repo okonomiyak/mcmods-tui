@@ -68,9 +68,47 @@ struct Cli {
     /// アドオンを読み込んで登録内容を表示して終了する (TUI・通信なし)
     #[arg(long, value_name = "PATH")]
     check_addon: Option<PathBuf>,
+    /// アドオンをインストールして終了する (同梱の名前 / owner/repo[/path][@ref] / フォルダのパス)
+    #[arg(long, value_name = "SOURCE")]
+    install_addon: Vec<String>,
+    /// インストールしたアドオンを更新して終了する (名前を省略するとすべて)
+    #[arg(long, value_name = "NAME", num_args = 0..=1)]
+    update_addons: Option<Option<String>>,
+    /// --install-addon / --update-addons の確認を省略する
+    #[arg(long)]
+    yes: bool,
     /// キーマップのコンテキストとアクションの一覧を表示して終了する
     #[arg(long)]
     list_actions: bool,
+}
+
+fn install_addons(cli: &Cli, dir: PathBuf) -> Result<()> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !cli.yes && !std::io::stdin().is_terminal() {
+        bail!("{}", mcsrv_tui::t!("install.err.no_tty"));
+    }
+    let installer = addon::install::Installer::new(dir, cli.offline);
+    let mut confirm = || {
+        if cli.yes {
+            return true;
+        }
+        print!("{} [y/N] ", mcsrv_tui::t!("install.question"));
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut line);
+        matches!(line.trim(), "y" | "Y" | "yes")
+    };
+    let ok = addon::install::cli(
+        &installer,
+        &cli.install_addon,
+        cli.update_addons.as_ref().map(Option::as_deref),
+        &mut confirm,
+        &mut |l| println!("{l}"),
+    );
+    if !ok {
+        bail!("{}", mcsrv_tui::t!("install.err.failed"));
+    }
+    Ok(())
 }
 
 /// プラグイン一覧宛てのイベントは包んで送る。
@@ -124,6 +162,13 @@ async fn main() -> Result<()> {
         } else {
             print!("{}", addon::cli::list(&dir, state_dir.as_deref()));
         }
+        return Ok(());
+    }
+    if !cli.install_addon.is_empty() || cli.update_addons.is_some() {
+        let Some(dir) = addons_dir else {
+            bail!("{}", mcsrv_tui::t!("addon.no_dir"));
+        };
+        install_addons(&cli, dir)?;
         return Ok(());
     }
     if !cli.dir.is_dir() {
@@ -672,7 +717,8 @@ impl Tasks {
             | ShellEffect::Ping { .. }
             | ShellEffect::AddonHttp { .. }
             | ShellEffect::AddonExec { .. }
-            | ShellEffect::AddonTail { .. } => {}
+            | ShellEffect::AddonTail { .. }
+            | ShellEffect::AddonInstall(_) => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {
