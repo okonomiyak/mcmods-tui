@@ -107,6 +107,7 @@ pub enum ServerMsg {
         id: u64,
         res: Result<(), String>,
     },
+    AddonInstall(Box<crate::addon::install::Done>),
     AddonExec {
         epoch: u64,
         id: u64,
@@ -770,6 +771,7 @@ impl ServerTab {
             // Shell が処理する
             ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
+            | ServerMsg::AddonInstall(_)
             | ServerMsg::AddonEdit { .. }
             | ServerMsg::AddonTail { .. } => {}
             ServerMsg::SdDone { result, .. } => {

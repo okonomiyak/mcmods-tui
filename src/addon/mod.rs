@@ -6,6 +6,7 @@
 pub mod api;
 pub mod cli;
 pub mod fs;
+pub mod install;
 pub mod io;
 pub mod logevent;
 
@@ -58,10 +59,7 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest, String> {
     }
     let text = std::fs::read_to_string(dir.join(MANIFEST))
         .map_err(|e| crate::t!("addon.err.manifest", e = e))?;
-    let m: Manifest = toml::from_str(&text).map_err(|e| {
-        let first = e.to_string();
-        crate::t!("addon.err.manifest", e = first.lines().next().unwrap_or(""))
-    })?;
+    let m = parse_manifest(&text)?;
     if m.name != folder {
         return Err(crate::t!(
             "addon.err.name_mismatch",
@@ -69,6 +67,18 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest, String> {
             folder = folder
         ));
     }
+    Ok(m)
+}
+
+/// `addon.toml` の中身を読む (`min_version` も調べる)。
+pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
+    let m: Manifest = toml::from_str(text).map_err(|e| {
+        let first = e.to_string();
+        crate::t!(
+            "addon.err.manifest",
+            e = sanitize(first.lines().next().unwrap_or(""))
+        )
+    })?;
     if let Some(min) = &m.min_version {
         let have = env!("CARGO_PKG_VERSION");
         match (version_parts(min), version_parts(have)) {
