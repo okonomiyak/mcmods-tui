@@ -108,6 +108,10 @@ pub enum ServerMsg {
         res: Result<(), String>,
     },
     AddonInstall(Box<crate::addon::install::Done>),
+    Wget {
+        id: u64,
+        msg: Box<crate::wget::Msg>,
+    },
     AddonExec {
         epoch: u64,
         id: u64,
@@ -772,6 +776,7 @@ impl ServerTab {
             ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
             | ServerMsg::AddonInstall(_)
+            | ServerMsg::Wget { .. }
             | ServerMsg::AddonEdit { .. }
             | ServerMsg::AddonTail { .. } => {}
             ServerMsg::SdDone { result, .. } => {

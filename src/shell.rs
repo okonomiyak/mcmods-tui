@@ -9,6 +9,7 @@ mod keys;
 mod luacfg;
 mod mclogs_ui;
 mod sdui;
+mod wget;
 pub use addons::{AddonTab, Addons, Prompt};
 pub use keys::{Popup, PopupKind, expand_template};
 pub use sdui::SdState;
@@ -137,6 +138,7 @@ pub struct Shell {
     pub history_path: Option<PathBuf>,
     /// アドオン (タブ・イベント・確認など)。
     pub addons: Addons,
+    wget: wget::WgetState,
     /// アドオンの取得元の基準 URL (テストで差し替える)。
     pub addon_base: String,
     upload_confirm: Option<(String, String)>,
@@ -228,6 +230,7 @@ impl Shell {
             offline: opts.offline,
             history_path: None,
             addons: Addons::default(),
+            wget: Default::default(),
             addon_base: crate::addon::install::CODELOAD.into(),
             upload_confirm: None,
             upload_prompt: None,
@@ -644,6 +647,9 @@ impl Shell {
         if let Some(v) = self.addon_command(cmd) {
             return Some(v);
         }
+        if let Some(v) = self.wget_command(cmd) {
+            return Some(v);
+        }
         if !self.multi_tab() {
             return None;
         }
@@ -779,7 +785,8 @@ impl Shell {
             | ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
             | ServerMsg::AddonEdit { .. }
-            | ServerMsg::AddonInstall(_) => {
+            | ServerMsg::AddonInstall(_)
+            | ServerMsg::Wget { .. } => {
                 self.addon_message(msg);
                 return Vec::new();
             }
@@ -889,7 +896,7 @@ impl Shell {
     fn list_key(&mut self, id: TabId, key: KeyEvent) -> Vec<ShellEffect> {
         if key.code == KeyCode::Tab && self.list_app(id).mode == Mode::Command {
             let text = self.list_app(id).input.clone();
-            if let Some(done) = self.complete_addon(&text) {
+            if let Some(done) = self.complete_command(&text) {
                 self.list_app(id).input = done;
             }
             return Vec::new();
@@ -940,7 +947,7 @@ impl Shell {
             let m = self.list_app(id);
             if m.confirm.is_none() && m.mode == Mode::Command && key.code == KeyCode::Enter {
                 let cmd = m.input.trim().to_string();
-                if let Some(v) = self.addon_command(&cmd) {
+                if let Some(v) = self.addon_command(&cmd).or_else(|| self.wget_command(&cmd)) {
                     let m = self.list_app(id);
                     m.input.clear();
                     m.mode = Mode::Normal;
@@ -1125,7 +1132,7 @@ impl Shell {
             && inp.kind == InputKind::Command
         {
             let text = inp.text.clone();
-            if let (Some(done), Some(inp)) = (self.complete_addon(&text), self.input.as_mut()) {
+            if let (Some(done), Some(inp)) = (self.complete_command(&text), self.input.as_mut()) {
                 inp.text = done;
             }
             return Vec::new();

@@ -2,6 +2,7 @@
 //!
 //! Lua から出た副作用は `addons.fx` にためて、イベント処理の最後にまとめて返す。
 
+use super::wget::Phase;
 use crate::addon::install::{self, Done, Installer, Job, Outcome, Plan};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -45,8 +46,8 @@ pub struct Prompt {
     pub message: String,
     /// Some なら文字入力、None なら y/n の確認。
     pub input: Option<String>,
-    /// インストールの確認 (内容が長いので別の形で表示する)。
-    pub install: bool,
+    /// 内容の長い確認は枠で出す。そのときの問いかけ。
+    pub question: Option<String>,
     /// 最初に表示した時刻。
     shown: Option<Instant>,
 }
@@ -81,6 +82,13 @@ pub struct Addons {
     jobs: usize,
     /// 直前の Tab 補完: (結果, 候補の行, 選んでいる番号)。
     completion: Option<(String, Vec<String>, usize)>,
+}
+
+enum PromptKind {
+    Lua,
+    Install,
+    Wget,
+    WgetInput,
 }
 
 struct PendingInstall {
@@ -517,8 +525,7 @@ impl Shell {
                         || self.popup.is_some()
                         || self.mclogs_confirm_text().is_some()
                         || self.raw_state()
-                        || !self.addons.prompts.is_empty()
-                        || !self.addons.installs.is_empty();
+                        || self.prompt_pending();
                     if busy {
                         let res = Err(crate::t!("addon.err.edit_busy"));
                         self.addons
@@ -578,7 +585,7 @@ impl Shell {
                 id,
                 message,
                 input,
-                install: false,
+                question: None,
                 shown: None,
             });
         }
@@ -714,6 +721,7 @@ impl Shell {
     pub(super) fn addon_finish(&mut self, fx: &mut Vec<ShellEffect>) {
         self.addon_pump();
         fx.append(&mut self.addons.fx);
+        fx.append(&mut self.wget.fx);
     }
 
     pub(super) fn addon_tick(&mut self) {
@@ -774,6 +782,7 @@ impl Shell {
                 }
             }
             ServerMsg::AddonInstall(done) => self.install_done(*done),
+            ServerMsg::Wget { id, msg } => self.wget_message(id, *msg),
             ServerMsg::AddonEdit { epoch, id, res } => {
                 if let Some(call) = self.pending_call(epoch, id) {
                     let (ok, err) = match res {
@@ -889,38 +898,83 @@ impl Shell {
 
     // ---------- 確認・入力 ----------
 
+    /// いま出すべき確認・入力の種類。いったん出した長い確認は、後から来たものに譲らない。
+    fn prompt_kind(&self) -> Option<PromptKind> {
+        let wget = match &self.wget.job {
+            Some(a) => match &a.phase {
+                Phase::Confirm { shown, .. } => Some(shown.is_some()),
+                _ => None,
+            },
+            None => None,
+        };
+        let install = self.addons.installs.front().map(|p| p.shown.is_some());
+        Some(if wget == Some(true) {
+            PromptKind::Wget
+        } else if install == Some(true) {
+            PromptKind::Install
+        } else if self.wget.input.is_some() {
+            PromptKind::WgetInput
+        } else if !self.addons.prompts.is_empty() {
+            PromptKind::Lua
+        } else if install.is_some() {
+            PromptKind::Install
+        } else if wget.is_some() {
+            PromptKind::Wget
+        } else {
+            return None;
+        })
+    }
+
+    /// 確認や入力が残っているか。
+    pub(super) fn prompt_pending(&self) -> bool {
+        self.prompt_kind().is_some()
+    }
+
     /// いま表示している確認・入力。他の入力中は後回し。
     pub fn addon_prompt_active(&mut self) -> Option<Prompt> {
-        if (self.addons.prompts.is_empty() && self.addons.installs.is_empty())
-            || self.quit_confirm
+        let kind = self.prompt_kind()?;
+        if self.quit_confirm
             || self.popup.is_some()
             || self.mclogs_confirm_text().is_some()
             || self.raw_state()
         {
             return None;
         }
-        if self.install_first() {
-            let p = self.addons.installs.front_mut()?;
-            p.shown.get_or_insert_with(Instant::now);
-            return Some(Prompt {
+        let boxed = |message: String, question: String, shown| Prompt {
+            id: 0,
+            message,
+            input: None,
+            question: Some(question),
+            shown,
+        };
+        match kind {
+            PromptKind::Install => {
+                let p = self.addons.installs.front_mut()?;
+                p.shown.get_or_insert_with(Instant::now);
+                let text = p.plan.summary().join("\n");
+                Some(boxed(text, crate::t!("install.question"), p.shown))
+            }
+            PromptKind::Wget => {
+                let a = self.wget.job.as_mut()?;
+                let Phase::Confirm { plan, shown } = &mut a.phase else {
+                    return None;
+                };
+                shown.get_or_insert_with(Instant::now);
+                Some(boxed(plan.text.clone(), crate::t!("wget.question"), *shown))
+            }
+            PromptKind::WgetInput => Some(Prompt {
                 id: 0,
-                message: p.plan.summary().join("\n"),
-                input: None,
-                install: true,
-                shown: p.shown,
-            });
+                message: crate::t!("wget.input"),
+                input: self.wget.input.clone(),
+                question: None,
+                shown: None,
+            }),
+            PromptKind::Lua => {
+                let p = self.addons.prompts.front_mut()?;
+                p.shown.get_or_insert_with(Instant::now);
+                Some(p.clone())
+            }
         }
-        let p = self.addons.prompts.front_mut()?;
-        p.shown.get_or_insert_with(Instant::now);
-        Some(p.clone())
-    }
-
-    /// インストールの確認を出すか。いったん出した確認は、後から来た確認に割り込ませない。
-    fn install_first(&self) -> bool {
-        self.addons
-            .installs
-            .front()
-            .is_some_and(|p| p.shown.is_some() || self.addons.prompts.is_empty())
     }
 
     fn answer_install(&mut self, key: KeyEvent) {
@@ -1029,13 +1083,20 @@ impl Shell {
     }
 
     /// `:addon …` の Tab 補完。同じ結果でもう一度押すと次の候補にする。
-    pub(super) fn complete_addon(&mut self, input: &str) -> Option<String> {
+    pub(super) fn complete_command(&mut self, input: &str) -> Option<String> {
         if let Some((last, list, i)) = &mut self.addons.completion
             && last == input
         {
             *i = (*i + 1) % list.len();
             last.clone_from(&list[*i]);
             return Some(last.clone());
+        }
+        if let Some(rest) = input.strip_prefix("wget ") {
+            let list = self.wget_candidates(rest);
+            let first = list.first()?.clone();
+            // 1 つだけなら、次の Tab で中へ進めるようにする
+            self.addons.completion = (list.len() > 1).then(|| (first.clone(), list, 0));
+            return Some(first);
         }
         let rest = input.strip_prefix("addon ")?;
         let (head, part, words): (String, &str, Vec<String>) = match rest.split_once(' ') {
@@ -1078,8 +1139,23 @@ impl Shell {
     }
 
     pub(super) fn addon_prompt_key(&mut self, key: KeyEvent) {
-        if self.install_first() {
-            return self.answer_install(key);
+        match self.prompt_kind() {
+            Some(PromptKind::Install) => return self.answer_install(key),
+            Some(PromptKind::Wget) => {
+                let shown = match &self.wget.job {
+                    Some(a) => match a.phase {
+                        Phase::Confirm { shown, .. } => shown,
+                        _ => None,
+                    },
+                    None => None,
+                };
+                if shown.is_some_and(|t| t.elapsed() >= CONFIRM_GUARD) {
+                    self.wget_answer(key);
+                }
+                return;
+            }
+            Some(PromptKind::WgetInput) => return self.wget_input_key(key),
+            _ => {}
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(p) = self.addons.prompts.front_mut() else {

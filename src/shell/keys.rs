@@ -36,7 +36,12 @@ pub enum PopupKind {
 
 const MODS_NOTES: usize = 12;
 
-const GLOBAL_COMMANDS: &[&str] = &["help.cmd_tab", "help.cmd_keymaps", "help.cmd_quit"];
+const GLOBAL_COMMANDS: &[&str] = &[
+    "help.cmd_tab",
+    "help.cmd_keymaps",
+    "help.cmd_wget",
+    "help.cmd_quit",
+];
 
 impl Shell {
     // ---------- 文脈 ----------

@@ -355,6 +355,18 @@ impl ProcManager {
                     emit(ServerMsg::AddonInstall(Box::new(done)));
                 });
             }
+            ShellEffect::Wget(start) => {
+                let emit = emit.clone();
+                std::thread::spawn(move || {
+                    let id = start.id;
+                    crate::wget::run(*start, |msg| {
+                        emit(ServerMsg::Wget {
+                            id,
+                            msg: Box::new(msg),
+                        });
+                    });
+                });
+            }
             ShellEffect::AddonTail { epoch, path, tail } => {
                 let emit = emit.clone();
                 std::thread::spawn(move || {

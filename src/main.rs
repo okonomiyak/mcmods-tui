@@ -718,7 +718,8 @@ impl Tasks {
             | ShellEffect::AddonHttp { .. }
             | ShellEffect::AddonExec { .. }
             | ShellEffect::AddonTail { .. }
-            | ShellEffect::AddonInstall(_) => {}
+            | ShellEffect::AddonInstall(_)
+            | ShellEffect::Wget(_) => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {

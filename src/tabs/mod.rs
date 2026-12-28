@@ -146,6 +146,8 @@ pub enum ShellEffect {
     },
     /// アドオンの取得・書き込み (別スレッドで行う)。
     AddonInstall(Box<crate::addon::install::Job>),
+    /// `:wget` の通信 (別スレッドで行う)。
+    Wget(Box<crate::wget::Start>),
     AddonExec {
         epoch: u64,
         id: u64,

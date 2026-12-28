@@ -229,8 +229,8 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
 
 fn draw_addon_prompt(f: &mut Frame, sh: &mut crate::shell::Shell, area: Rect) {
     if let Some(p) = sh.addon_prompt_active() {
-        if p.install {
-            return draw_install_prompt(f, area, &p.message);
+        if let Some(q) = &p.question {
+            return draw_boxed_confirm(f, area, &p.message, q);
         }
         let text = match &p.input {
             Some(t) => format!("{}  > {t}_", p.message),
@@ -240,8 +240,8 @@ fn draw_addon_prompt(f: &mut Frame, sh: &mut crate::shell::Shell, area: Rect) {
     }
 }
 
-/// インストールの確認。`(y/N)` は枠の下辺に出すので、内容が長くても隠れない。
-fn draw_install_prompt(f: &mut Frame, area: Rect, text: &str) {
+/// 内容の長い確認 (インストール・ダウンロード)。`(y/N)` は枠の下辺に出すので、内容が長くても隠れない。
+fn draw_boxed_confirm(f: &mut Frame, area: Rect, text: &str, question: &str) {
     use ratatui::widgets::Wrap;
     let w = 80u16.min(area.width);
     let inner = w.saturating_sub(2).max(1);
@@ -268,7 +268,7 @@ fn draw_install_prompt(f: &mut Frame, area: Rect, text: &str) {
         body.block(
             Block::bordered()
                 .border_style(Style::new().fg(Color::Yellow))
-                .title_bottom(format!(" {} (y/N) ", crate::t!("install.question"))),
+                .title_bottom(format!(" {question} (y/N) ")),
         ),
         popup,
     );

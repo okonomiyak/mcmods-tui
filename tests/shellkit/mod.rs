@@ -135,7 +135,8 @@ pub fn run_effects(sh: &mut Shell, effects: Vec<ShellEffect>) {
             | ShellEffect::AddonHttp { .. }
             | ShellEffect::AddonExec { .. }
             | ShellEffect::AddonTail { .. }
-            | ShellEffect::AddonInstall(_) => None,
+            | ShellEffect::AddonInstall(_)
+            | ShellEffect::Wget(_) => None,
             ShellEffect::Mods(Effect::Reload) => {
                 let result = scan_dir(&sh.mods.dir).map_err(|e| format!("{e:#}"));
                 Some(AppEvent::Scanned {
