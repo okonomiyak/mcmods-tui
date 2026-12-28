@@ -66,6 +66,46 @@ min_version = "0.1.0"  # 省略可。必要な mcsrv-tui の最低バージョ�
 使うにはフォルダごと `addons/` にコピーしてください。
 KubeJS を使うサーバー向けの [`kubejs`](../examples/addons/kubejs/README.md) アドオンもあります。
 
+## 公開されているアドオンを入れる
+
+```sh
+mcsrv-tui --install-addon kubejs                  # 本体に同梱のアドオン
+mcsrv-tui --install-addon owner/repo              # GitHub の公開リポジトリ
+mcsrv-tui --install-addon owner/repo/sub/dir@v1.0 # フォルダと版 (ブランチ・タグ・コミット) を指定
+mcsrv-tui --install-addon ./my-addon              # 手元のフォルダ (パスの形で書く。CLI のみ)
+mcsrv-tui --update-addons [名前]                  # 更新
+```
+
+TUI では `:addon install <取得元>` と `:addon update [名前]` です (`Tab` で補完できます)。
+
+> アドオンはあなたの権限でプログラムの実行や通信ができます。**信頼できるものだけを入れてください。**
+
+- 入れる前に、取得元・コミット・名前・バージョン・作者・説明・ファイル数を表示して確認します (既定は No)。
+  `--yes` で省略できます。端末がないところでは `--yes` が必要です。
+  確認した内容そのものを書き込みます。インストール中にアドオンのコードは実行しません。
+- 取得元は同梱の名前、`owner/repo[/path][@ref]`、`https://github.com/owner/repo` (`/tree/<ref>/<path>` も可) です。
+  `/` を含むブランチ名は `@ref` で指定してください。`--offline` では同梱と手元のフォルダだけ使えます。
+- `addon.toml` がルート (指定のフォルダ) になければ `*/` と `addons/*/` を探します。複数あるときは指定の仕方を表示します。
+- 上限はダウンロード 10 MiB、展開後 20 MiB、500 ファイルです。シンボリックリンクや危険なファイル名は拒否します。
+- 同じ名前が別の取得元から入っている場合や、手で作ったフォルダの場合は上書きしません。
+- 更新では、前のフォルダを `addons/` の隣の `addons_backup/<名前>-<日時>/` に残します (新しい方から 3 件)。
+  自分で変更・追加・削除したファイルは確認のときに表示します。`mcsrv.store` のデータと有効/無効はそのままです。
+- コミットを指定して入れたものは更新されません。
+- 取得元の記録はアドオンのフォルダの `.mcsrv-install.toml` です。`--list-addons` と `:addons` にも表示します。
+
+## 自分のアドオンを公開する
+
+1. GitHub の**公開**リポジトリを作り、ルートに `addon.toml` と `init.lua` を置きます
+   (1 つのリポジトリに複数置くなら `addons/<名前>/` に分けます)。
+2. 版を分けたいときはタグを付けます (`v1.0.0` など)。`addon.toml` の `version` も上げてください。
+3. 利用者には次の 1 行を案内します。
+
+   ```sh
+   mcsrv-tui --install-addon あなたの名前/リポジトリ名
+   ```
+
+非公開のリポジトリは取得できません (トークンは送りません)。
+
 ## 管理
 
 | 操作 | 内容 |
@@ -76,6 +116,8 @@ KubeJS を使うサーバー向けの [`kubejs`](../examples/addons/kubejs/READM
 | `:addon reload` / `:source` | すべて読み直す |
 | `--list-addons` | 一覧を表示して終了 |
 | `--new-addon NAME` / `--check-addon PATH` | ひな形作成 / 読み込みの確認 |
+| `:addon install <取得元>` / `--install-addon SOURCE` | インストール ([上の節](#公開されているアドオンを入れる)) |
+| `:addon update [名前]` / `--update-addons [NAME]` | 更新 |
 
 読み直し・有効化・無効化では Lua 全体を作り直します (`init.lua` も読み直し、タイマーや変数は初期化されます)。
 

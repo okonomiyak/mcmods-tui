@@ -17,10 +17,13 @@ pub fn list(dir: &Path, state_dir: Option<&Path>) -> String {
         } else {
             crate::t!("addon.state.loaded")
         };
+        let from = super::install::read_record(&path)
+            .map(|r| format!("\t{}", r.label()))
+            .unwrap_or_default();
         let _ = match read_manifest(&path) {
             Ok(m) => writeln!(
                 out,
-                "{name}\t{}\t{state}\t{}",
+                "{name}\t{}\t{state}\t{}{from}",
                 sanitize(&m.version),
                 sanitize(&m.description)
             ),

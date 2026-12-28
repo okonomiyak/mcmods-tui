@@ -5,14 +5,15 @@ KubeJS のスクリプトを mcsrv-tui から扱うアドオンです。
 
 ## 入れ方
 
-このフォルダ (`kubejs/`) を、設定フォルダの `addons/` にコピーします。
+本体に同梱されているので、次のコマンドで入ります (ネットワークは使いません)。
 
 ```sh
-cp -r examples/addons/kubejs ~/.config/mcsrv-tui/addons/
+mcsrv-tui --install-addon kubejs
 ```
 
-Windows は `%APPDATA%\mcsrv-tui\addons\kubejs` です。
-起動するか `:addon reload` すると、最後に `KubeJS` タブが増えます。
+TUI の中では `:addon install kubejs` です (読み込みまで自動です)。更新は `--update-addons kubejs` です。
+
+入れると、最後に `KubeJS` タブが増えます。
 このアドオンには `mcsrv.fs` と `mcsrv.ui.edit` がある版の mcsrv-tui が必要です。
 
 ## 画面

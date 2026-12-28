@@ -851,7 +851,9 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
 Lua でコマンド、イベント、タイマー、独自タブなどを足せます。
 `mcsrv-tui --new-addon my-addon` でひな形を作り、`:addons` で管理します。
 アドオンは設定フォルダの `mcsrv-tui/addons/` からだけ読み込み、**信頼できるコードとして実行されます**
-(サンドボックスはありません)。詳しくは [docs/addons.md](docs/addons.md)、例は [examples/addons/](examples/addons/) を見てください。
+(サンドボックスはありません)。
+公開されているアドオンや同梱のアドオンは `mcsrv-tui --install-addon <kubejs | owner/repo>`
+(TUI では `:addon install`) で入れ、`--update-addons` で更新します。詳しくは [docs/addons.md](docs/addons.md)、例は [examples/addons/](examples/addons/) を見てください。
 
 ## 開発
 

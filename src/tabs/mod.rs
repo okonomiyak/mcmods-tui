@@ -144,6 +144,8 @@ pub enum ShellEffect {
         path: PathBuf,
         line: Option<usize>,
     },
+    /// アドオンの取得・書き込み (別スレッドで行う)。
+    AddonInstall(Box<crate::addon::install::Job>),
     AddonExec {
         epoch: u64,
         id: u64,

@@ -2,6 +2,7 @@
 //!
 //! Lua から出た副作用は `addons.fx` にためて、イベント処理の最後にまとめて返す。
 
+use crate::addon::install::{self, Done, Installer, Job, Outcome, Plan};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -44,6 +45,8 @@ pub struct Prompt {
     pub message: String,
     /// Some なら文字入力、None なら y/n の確認。
     pub input: Option<String>,
+    /// インストールの確認 (内容が長いので別の形で表示する)。
+    pub install: bool,
     /// 最初に表示した時刻。
     shown: Option<Instant>,
 }
@@ -72,6 +75,17 @@ pub struct Addons {
     tail_inflight: bool,
     running: Option<bool>,
     quit_fired: bool,
+    /// 確認を待っているインストール (Lua を読み直しても残す)。
+    installs: VecDeque<PendingInstall>,
+    /// 別スレッドで実行中の取得・書き込みの数。
+    jobs: usize,
+    /// 直前の Tab 補完: (結果, 候補の行, 選んでいる番号)。
+    completion: Option<(String, Vec<String>, usize)>,
+}
+
+struct PendingInstall {
+    plan: Box<Plan>,
+    shown: Option<Instant>,
 }
 
 /// アドオンのタブ (表示は `render` の結果を覚えておく)。
@@ -503,7 +517,8 @@ impl Shell {
                         || self.popup.is_some()
                         || self.mclogs_confirm_text().is_some()
                         || self.raw_state()
-                        || !self.addons.prompts.is_empty();
+                        || !self.addons.prompts.is_empty()
+                        || !self.addons.installs.is_empty();
                     if busy {
                         let res = Err(crate::t!("addon.err.edit_busy"));
                         self.addons
@@ -563,6 +578,7 @@ impl Shell {
                 id,
                 message,
                 input,
+                install: false,
                 shown: None,
             });
         }
@@ -757,6 +773,7 @@ impl Shell {
                     self.invoke_event(call, v);
                 }
             }
+            ServerMsg::AddonInstall(done) => self.install_done(*done),
             ServerMsg::AddonEdit { epoch, id, res } => {
                 if let Some(call) = self.pending_call(epoch, id) {
                     let (ok, err) = match res {
@@ -874,7 +891,7 @@ impl Shell {
 
     /// いま表示している確認・入力。他の入力中は後回し。
     pub fn addon_prompt_active(&mut self) -> Option<Prompt> {
-        if self.addons.prompts.is_empty()
+        if (self.addons.prompts.is_empty() && self.addons.installs.is_empty())
             || self.quit_confirm
             || self.popup.is_some()
             || self.mclogs_confirm_text().is_some()
@@ -882,12 +899,188 @@ impl Shell {
         {
             return None;
         }
+        if self.install_first() {
+            let p = self.addons.installs.front_mut()?;
+            p.shown.get_or_insert_with(Instant::now);
+            return Some(Prompt {
+                id: 0,
+                message: p.plan.summary().join("\n"),
+                input: None,
+                install: true,
+                shown: p.shown,
+            });
+        }
         let p = self.addons.prompts.front_mut()?;
         p.shown.get_or_insert_with(Instant::now);
         Some(p.clone())
     }
 
+    /// インストールの確認を出すか。いったん出した確認は、後から来た確認に割り込ませない。
+    fn install_first(&self) -> bool {
+        self.addons
+            .installs
+            .front()
+            .is_some_and(|p| p.shown.is_some() || self.addons.prompts.is_empty())
+    }
+
+    fn answer_install(&mut self, key: KeyEvent) {
+        let guard = self.addons.installs.front().and_then(|p| p.shown);
+        if guard.is_none_or(|t| t.elapsed() < CONFIRM_GUARD) {
+            return;
+        }
+        let Some(p) = self.addons.installs.pop_front() else {
+            return;
+        };
+        let yes = matches!(key.code, KeyCode::Char('y' | 'Y'))
+            && !key.modifiers.contains(KeyModifiers::CONTROL);
+        match self.installer() {
+            Some(i) if yes => {
+                self.set_message(crate::t!("install.installing"), false);
+                self.start_job(Job::Apply(i, p.plan));
+            }
+            _ => self.set_message(crate::t!("install.cancelled"), false),
+        }
+    }
+
+    fn installer(&self) -> Option<Installer> {
+        Some(Installer {
+            addons_dir: self.addons.dir.clone()?,
+            base: self.addon_base.clone(),
+            offline: self.offline,
+        })
+    }
+
+    fn start_job(&mut self, job: Job) {
+        self.addons.jobs += 1;
+        self.addons
+            .fx
+            .push(ShellEffect::AddonInstall(Box::new(job)));
+    }
+
+    fn install_done(&mut self, done: Done) {
+        self.addons.jobs = self.addons.jobs.saturating_sub(1);
+        match done {
+            Done::Planned(list) => {
+                if list.is_empty() {
+                    self.set_message(crate::t!("install.err.none"), false);
+                }
+                for o in list {
+                    if let Some((msg, err)) = o.message() {
+                        self.log_message(msg.clone(), err);
+                        self.set_message(msg, err);
+                    } else if let Outcome::Ready(plan) = o {
+                        self.addons
+                            .installs
+                            .push_back(PendingInstall { plan, shown: None });
+                    }
+                }
+            }
+            Done::Applied(Err(e)) => {
+                self.log_message(e.clone(), true);
+                self.set_message(e, true);
+            }
+            Done::Applied(Ok(a)) => {
+                // Lua を作り直して読み込む (有効・無効は名前で引き継がれる)
+                self.source();
+                let mut msg = a.message();
+                let mut err = false;
+                if let Some(o) = self.owners().iter().find(|o| o.name == a.name) {
+                    match o.state {
+                        State::Disabled => msg.push_str(&crate::t!("install.still_disabled")),
+                        State::Failed => {
+                            err = true;
+                            msg = format!("{msg} / {}", o.error.clone().unwrap_or_default());
+                        }
+                        _ => {}
+                    }
+                }
+                self.log_message(msg.clone(), err);
+                self.set_message(msg, err);
+            }
+        }
+    }
+
+    fn install_command(&mut self, verb: &str, arg: Option<&str>) {
+        if self.addons.jobs > 0 || !self.addons.installs.is_empty() {
+            self.set_message(crate::t!("install.busy"), true);
+            return;
+        }
+        let Some(installer) = self.installer() else {
+            self.set_message(crate::t!("addon.none"), true);
+            return;
+        };
+        let job = match (verb, arg) {
+            ("install", Some(s)) => match install::parse_source(s, false) {
+                Ok(src) => Job::Install(installer, src),
+                Err(e) => {
+                    self.log_message(e.clone(), true);
+                    self.set_message(e, true);
+                    return;
+                }
+            },
+            ("update", name) => Job::Update(installer, name.map(str::to_string)),
+            _ => {
+                self.set_message(crate::t!("addon.usage"), true);
+                return;
+            }
+        };
+        self.set_message(crate::t!("install.fetching"), false);
+        self.start_job(job);
+    }
+
+    /// `:addon …` の Tab 補完。同じ結果でもう一度押すと次の候補にする。
+    pub(super) fn complete_addon(&mut self, input: &str) -> Option<String> {
+        if let Some((last, list, i)) = &mut self.addons.completion
+            && last == input
+        {
+            *i = (*i + 1) % list.len();
+            last.clone_from(&list[*i]);
+            return Some(last.clone());
+        }
+        let rest = input.strip_prefix("addon ")?;
+        let (head, part, words): (String, &str, Vec<String>) = match rest.split_once(' ') {
+            None => (
+                "addon ".into(),
+                rest,
+                ["install", "update", "enable", "disable", "new", "reload"]
+                    .map(String::from)
+                    .to_vec(),
+            ),
+            Some((verb, part)) => {
+                let words = match verb {
+                    "install" => install::bundled_names()
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                    "update" => self
+                        .installer()
+                        .map(|i| i.installed().into_iter().map(|a| a.0).collect())
+                        .unwrap_or_default(),
+                    "enable" | "disable" => self.owners().into_iter().map(|o| o.name).collect(),
+                    _ => Vec::new(),
+                };
+                (format!("addon {verb} "), part, words)
+            }
+        };
+        let list: Vec<String> = words
+            .iter()
+            .filter(|w| w.starts_with(part))
+            .map(|w| format!("{head}{w}"))
+            .collect();
+        let first = list.first()?.clone();
+        // 1 つに決まる操作名の後には、続きを打てるように空白を付ける
+        if list.len() == 1 && head == "addon " {
+            self.addons.completion = None;
+            return Some(format!("{first} "));
+        }
+        self.addons.completion = Some((first.clone(), list, 0));
+        Some(first)
+    }
+
     pub(super) fn addon_prompt_key(&mut self, key: KeyEvent) {
+        if self.install_first() {
+            return self.answer_install(key);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(p) = self.addons.prompts.front_mut() else {
             return;
@@ -966,7 +1159,10 @@ impl Shell {
     fn manage_addon(&mut self, args: &str) {
         let mut it = args.split_whitespace();
         let (verb, name) = (it.next().unwrap_or(""), it.next());
-        if !matches!(verb, "new" | "enable" | "disable" | "reload") {
+        if !matches!(
+            verb,
+            "new" | "enable" | "disable" | "reload" | "install" | "update"
+        ) {
             self.set_message(crate::t!("addon.usage"), true);
             return;
         }
@@ -975,6 +1171,7 @@ impl Shell {
             return;
         };
         match (verb, name) {
+            ("install" | "update", n) if it.next().is_none() => self.install_command(verb, n),
             ("reload", _) => {
                 self.source();
                 self.set_message(crate::t!("addon.reloaded"), false);
@@ -1038,8 +1235,11 @@ impl Shell {
                     .as_ref()
                     .map(|e| format!("  {e}"))
                     .unwrap_or_default();
+                let from = install::read_record(&o.dir)
+                    .map(|r| format!("  {}", r.label()))
+                    .unwrap_or_default();
                 format!(
-                    " {mark} {:<18} {:<8} {}{err}",
+                    " {mark} {:<18} {:<8} {}{from}{err}",
                     o.name,
                     o.version,
                     state_label(&o.state)
