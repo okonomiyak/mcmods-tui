@@ -361,6 +361,10 @@ pub trait Pane {
     fn captures_input(&self) -> bool {
         false
     }
+    /// 下の行が、読めないと困る問いかけや打ちかけの入力か (入らなければ枠で出す)。
+    fn prompting(&self) -> bool {
+        false
+    }
     fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out);
     /// `gg` / `:{n}`
     fn goto_line(&mut self, _n: usize) {}

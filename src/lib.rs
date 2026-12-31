@@ -21,3 +21,4 @@ pub mod ui;
 pub mod update;
 pub mod view;
 pub mod wget;
+pub mod wrap;

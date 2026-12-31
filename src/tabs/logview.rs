@@ -15,6 +15,7 @@ use crate::server::logs::{
     list_sources,
 };
 use crate::server::{fmt_size, fmt_time};
+use crate::wrap::{self, Scroll};
 
 /// バックグラウンドからの結果。
 #[derive(Debug)]
@@ -41,8 +42,11 @@ pub struct LogsTab {
     pub filter: LogFilter,
     visible: Vec<usize>,
     pub cursor: usize,
-    top: usize,
+    scroll: Scroll,
     view_rows: usize,
+    view_width: usize,
+    /// 折り返さない (`:set nowrap`)。
+    pub nowrap: bool,
     pub xoff: usize,
     pub generation: u64,
     pub loading: bool,
@@ -67,13 +71,15 @@ pub(crate) fn lstyle(l: Level) -> Style {
 
 /// 表示用に制御文字を除く。
 fn printable(s: &str) -> String {
-    s.chars()
-        .flat_map(|c| match c {
-            '\t' => vec![' '; 4],
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => vec![],
-            c => vec![c],
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\t' => out.push_str("    "),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 impl LogsTab {
@@ -81,6 +87,7 @@ impl LogsTab {
         Self {
             generation: 1,
             view_rows: 10,
+            view_width: 80,
             ..Default::default()
         }
     }
@@ -212,9 +219,20 @@ impl LogsTab {
                 self.poll_inflight = false;
                 match p {
                     Poll::Unchanged => {}
-                    Poll::Appended { state, lines } => {
+                    Poll::Appended {
+                        state,
+                        lines,
+                        replace,
+                    } => {
                         self.follow_state = Some(state);
                         self.error = None;
+                        // 途中だった行は、続きを足したものに差し替える
+                        if replace
+                            && self.lines.pop().is_some()
+                            && self.visible.last() == Some(&self.lines.len())
+                        {
+                            self.visible.pop();
+                        }
                         let base = self.lines.len();
                         let f = self.filter;
                         for (i, l) in lines.iter().enumerate() {
@@ -227,6 +245,7 @@ impl LogsTab {
                             self.truncated = true;
                             self.rebuild_visible();
                         }
+                        self.clamp();
                         if self.following {
                             self.jump_end();
                         }
@@ -310,38 +329,147 @@ impl LogsTab {
             .unwrap_or_default()
     }
 
-    fn render_line(&self, l: &LogLine, selected: bool) -> Line<'static> {
-        let text = printable(&l.text);
-        let shown: String = text.chars().skip(self.xoff).collect();
+    /// 行の表示内容: (文字列, スタイルの区間)。
+    fn styled(&self, l: &LogLine) -> (String, Vec<(usize, Style)>) {
+        let mut text = printable(&l.text);
+        if self.nowrap && self.xoff > 0 {
+            text = text.chars().skip(self.xoff).collect();
+        }
         let base = lstyle(l.level);
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        match self.search.as_deref().filter(|p| !p.is_empty()) {
-            Some(p) => {
-                let lower = shown.to_ascii_lowercase();
-                let pl = p.to_ascii_lowercase();
-                let mut pos = 0;
-                while let Some(off) = lower[pos..].find(&pl) {
-                    let s = pos + off;
-                    if s > pos {
-                        spans.push(Span::styled(shown[pos..s].to_string(), base));
-                    }
-                    spans.push(Span::styled(
-                        shown[s..s + pl.len()].to_string(),
-                        base.add_modifier(Modifier::REVERSED).fg(Color::Yellow),
-                    ));
-                    pos = s + pl.len();
-                }
-                spans.push(Span::styled(shown[pos..].to_string(), base));
+        let mut segs = Vec::new();
+        if let Some(p) = self.search.as_deref().filter(|p| !p.is_empty()) {
+            let lower = text.to_ascii_lowercase();
+            let pl = p.to_ascii_lowercase();
+            let hit = base.add_modifier(Modifier::REVERSED).fg(Color::Yellow);
+            let mut pos = 0;
+            while let Some(off) = lower[pos..].find(&pl) {
+                let s = pos + off;
+                segs.push((s, base));
+                pos = s + pl.len();
+                segs.push((pos, hit));
             }
-            None => spans.push(Span::styled(shown, base)),
         }
-        let line = Line::from(spans);
-        if selected {
-            line.style(Style::new().add_modifier(Modifier::REVERSED))
-        } else {
-            line
-        }
+        segs.push((text.len(), base));
+        (text, segs)
     }
+
+    fn breaks(&self, text: &str) -> Vec<usize> {
+        wrap::breaks(
+            text,
+            self.view_width,
+            wrap::indent_for(self.view_width),
+            false,
+        )
+    }
+
+    /// `vi` 番目の表示対象の行が使う画面の行数。
+    fn rows_of(&self, vi: usize) -> usize {
+        if self.nowrap {
+            return 1;
+        }
+        self.breaks(&printable(&self.lines[self.visible[vi]].text))
+            .len()
+    }
+
+    /// 画面に出す行。
+    fn screen(&mut self) -> Vec<Line<'static>> {
+        let mut scroll = self.scroll;
+        let n = self.visible.len();
+        let h = self.view_rows;
+        scroll.place(self.cursor, n, h, self.following, |i| self.rows_of(i));
+        self.scroll = scroll;
+        let indent = wrap::indent_for(self.view_width);
+        let mut out = Vec::new();
+        let mut skip = scroll.sub;
+        for vi in scroll.top..n {
+            let (text, segs) = self.styled(&self.lines[self.visible[vi]]);
+            let starts = if self.nowrap {
+                vec![0]
+            } else {
+                self.breaks(&text)
+            };
+            for r in skip..starts.len() {
+                if out.len() >= h {
+                    return out;
+                }
+                let end = starts.get(r + 1).copied().unwrap_or(text.len());
+                let mut spans = Vec::new();
+                if r > 0 && indent > 0 {
+                    spans.push(Span::raw(" ".repeat(indent)));
+                }
+                // 画面の外は Span にしない (長い行)
+                let end = if self.nowrap {
+                    text.char_indices()
+                        .nth(self.view_width)
+                        .map_or(text.len(), |c| c.0)
+                } else {
+                    end
+                };
+                spans.extend(wrap::slice(&text, &segs, starts[r]..end));
+                let mut line = Line::from(spans);
+                if vi == self.cursor {
+                    line = line.style(Style::new().add_modifier(Modifier::REVERSED));
+                }
+                out.push(line);
+            }
+            skip = 0;
+            if out.len() >= h {
+                break;
+            }
+        }
+        out
+    }
+
+    /// 画面より長いカーソル行の中を移動する。動いたら true (追従は切り替える)。
+    fn scroll_within(&mut self, key: &KeyEvent, count: Option<usize>) -> bool {
+        if self.nowrap || self.visible.is_empty() {
+            return false;
+        }
+        let Some(delta) = within_delta(key, count, self.view_rows) else {
+            return false;
+        };
+        let rows = self.rows_of(self.cursor);
+        let moved = self.scroll.within(self.cursor, self.view_rows, delta, rows);
+        if moved {
+            let at_end = self.scroll.sub + self.view_rows >= rows;
+            self.following = at_end
+                && self.cursor + 1 == self.visible.len()
+                && self.follow_state.is_some()
+                && self.source.as_ref().is_some_and(|s| s.is_latest());
+        }
+        moved
+    }
+
+    pub fn set_wrap(&mut self, on: bool, out: &mut Out) {
+        self.nowrap = !on;
+        self.xoff = 0;
+        out.info(if on {
+            crate::t!("wrap.on")
+        } else {
+            crate::t!("wrap.off")
+        });
+    }
+}
+
+/// 長い行の中の移動量になるキー。
+pub(crate) fn within_delta(key: &KeyEvent, count: Option<usize>, rows: usize) -> Option<isize> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let n = count.unwrap_or(1).max(1) as isize;
+    let half = (rows / 2).max(1) as isize;
+    let page = rows.saturating_sub(2).max(1) as isize;
+    Some(match key.code {
+        KeyCode::Char('j') | KeyCode::Down if !ctrl => n,
+        KeyCode::Char('k') | KeyCode::Up if !ctrl => -n,
+        KeyCode::Char('e') if ctrl => n,
+        KeyCode::Char('y') if ctrl => -n,
+        KeyCode::Char('d') if ctrl => half,
+        KeyCode::Char('u') if ctrl => -half,
+        KeyCode::Char('f') if ctrl => page,
+        KeyCode::Char('b') if ctrl => -page,
+        KeyCode::PageDown => page,
+        KeyCode::PageUp => -page,
+        _ => return None,
+    })
 }
 
 impl Pane for LogsTab {
@@ -360,6 +488,16 @@ impl Pane for LogsTab {
             return;
         }
         let before = self.cursor;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.scroll_within(&key, count) {
+            return;
+        }
+        // 長くない行では Ctrl-e / Ctrl-y は j / k と同じ
+        let key = match key.code {
+            KeyCode::Char('e') if ctrl => KeyEvent::from(KeyCode::Down),
+            KeyCode::Char('y') if ctrl => KeyEvent::from(KeyCode::Up),
+            _ => key,
+        };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(c) = nav(self.cursor, self.visible.len(), self.view_rows, &key, count) {
             self.cursor = c;
@@ -396,6 +534,13 @@ impl Pane for LogsTab {
                     dir: out.dir.clone(),
                 });
             }
+            KeyCode::Char('w') if !ctrl => {
+                let on = self.nowrap;
+                self.set_wrap(on, out);
+            }
+            KeyCode::Char('0') | KeyCode::Right | KeyCode::Left if !self.nowrap => {
+                out.info(crate::t!("wrap.no_hscroll"));
+            }
             KeyCode::Char('0') => self.xoff = 0,
             KeyCode::Right => self.xoff += 8 * count.unwrap_or(1),
             KeyCode::Left => self.xoff = self.xoff.saturating_sub(8 * count.unwrap_or(1)),
@@ -427,7 +572,7 @@ impl Pane for LogsTab {
                 true
             }
             "set wrap" | "set nowrap" => {
-                out.info(crate::t!("logs.wrapping_is_unavailable_scroll"));
+                self.set_wrap(cmd == "set wrap", out);
                 true
             }
             _ => false,
@@ -519,38 +664,50 @@ impl Pane for LogsTab {
         } else {
             String::new()
         };
-        let mut block = Block::bordered().title(crate::i18n::tr_args(
-            "logs.log_filter",
-            &[
-                ("name", (name).to_string()),
-                ("follow", (follow).to_string()),
-                ("0", (self.filter.label()).to_string()),
-            ],
-        ));
-        if self.truncated {
-            block = block.title_bottom(crate::i18n::tr_args(
+        let title_of = |name: &str| {
+            crate::i18n::tr_args(
+                "logs.log_filter",
+                &[
+                    ("name", name.to_string()),
+                    ("follow", follow.clone()),
+                    ("0", self.filter.label()),
+                ],
+            )
+        };
+        let room = usize::from(area.width.saturating_sub(2));
+        let mut title = title_of(&name);
+        if wrap::width(&title) > room {
+            let rest = room.saturating_sub(wrap::width(&title_of("")));
+            title = wrap::truncate(&title_of(&wrap::short_path(&name, rest.max(8))), room);
+        }
+        let mut block = Block::bordered().title(title);
+        let right = if let Some(e) = &self.error {
+            format!(" {e} ")
+        } else if self.loading {
+            crate::t!("logs.loading")
+        } else {
+            String::new()
+        };
+        let left = if !self.truncated {
+            String::new()
+        } else if self.lines.len() >= MAX_LINES {
+            crate::i18n::tr_args(
                 "logs.older_lines_omitted_showing",
                 &[("MAX_LINES", (MAX_LINES).to_string())],
-            ));
-        }
-        if let Some(e) = &self.error {
-            block = block.title_bottom(Line::from(format!(" {e} ")).right_aligned());
-        } else if self.loading {
-            block = block.title_bottom(Line::from(crate::t!("logs.loading")).right_aligned());
-        }
+            )
+        } else {
+            crate::t!("logs.older_bytes_omitted", n = self.lines.len())
+        };
+        let (left, right) = wrap::titles(area.width, &left, &right);
+        block = block
+            .title_bottom(left)
+            .title_bottom(Line::from(right).right_aligned());
         let inner = block.inner(area);
         f.render_widget(block, area);
         self.view_rows = (inner.height as usize).max(1);
+        self.view_width = (inner.width as usize).max(1);
         self.clamp();
-        self.top = scroll_into_view(self.top, self.cursor, self.view_rows, self.visible.len());
-        let lines: Vec<Line> = self
-            .visible
-            .iter()
-            .enumerate()
-            .skip(self.top)
-            .take(self.view_rows)
-            .map(|(vi, &li)| self.render_line(&self.lines[li], vi == self.cursor))
-            .collect();
+        let lines = self.screen();
         f.render_widget(Paragraph::new(lines), inner);
 
         if let Some(p) = &self.picker {
@@ -576,12 +733,18 @@ impl Pane for LogsTab {
                     .skip(start)
                     .take(rows)
                     .map(|(i, s)| {
-                        let t = format!(
-                            " {:<34} {:>9}  {}",
-                            s.name,
-                            fmt_size(s.size),
-                            s.modified.map(fmt_time).unwrap_or_default()
-                        );
+                        let room = usize::from(w.saturating_sub(2));
+                        let size = fmt_size(s.size);
+                        let t = if room >= 66 {
+                            format!(
+                                " {:<34} {size:>9}  {}",
+                                s.name,
+                                s.modified.map(fmt_time).unwrap_or_default()
+                            )
+                        } else {
+                            let name = room.saturating_sub(wrap::width(&size) + 2);
+                            format!(" {} {size}", wrap::short_path(&s.name, name))
+                        };
                         let st = if i == p.sel {
                             Style::new().add_modifier(Modifier::REVERSED)
                         } else {
@@ -606,6 +769,9 @@ impl Pane for LogsTab {
 impl LogsTab {
     /// `z` プレフィックスの 2 文字目 (zh / zl)。
     pub fn z_key(&mut self, code: KeyCode, count: Option<usize>) {
+        if !self.nowrap {
+            return;
+        }
         let n = 8 * count.unwrap_or(1).max(1);
         match code {
             KeyCode::Char('h') => self.xoff = self.xoff.saturating_sub(n),

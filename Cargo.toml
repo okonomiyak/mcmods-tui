@@ -26,6 +26,8 @@ yaml-rust2 = "0.13.2"
 fastnbt = "2.6.3"
 md-5 = "0.11.0"
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+unicode-width = "0.2"
+unicode-segmentation = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

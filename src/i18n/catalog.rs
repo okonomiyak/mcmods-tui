@@ -508,11 +508,33 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "Cannot read the log file",
     ),
     ("logs.filter", "絞込: {0}", "Filter: {0}"),
+    ("wrap.on", "折り返し: ON", "wrap: on"),
     (
-        "logs.wrapping_is_unavailable_scroll",
-        "折り返しは使えません (zh / zl で横スクロール)",
-        "Wrapping is unavailable (scroll sideways with zh / zl)",
+        "wrap.off",
+        "折り返し: OFF (zh / zl で横スクロール)",
+        "wrap: off (scroll sideways with zh / zl)",
     ),
+    (
+        "wrap.no_hscroll",
+        "折り返し中は横スクロールしません (w で切替)",
+        "no sideways scrolling while wrapping (w toggles)",
+    ),
+    (
+        "logs.older_bytes_omitted",
+        " 古い部分は省略 (ファイル末尾の {n} 行を表示) ",
+        " Older part omitted (showing {n} lines from the end) ",
+    ),
+    (
+        "server.older_lines_omitted",
+        " 古い行は省略 (最新 {n} 行)。全体はログタブで ",
+        " Older lines dropped (last {n}); see the Logs tab ",
+    ),
+    (
+        "ui.too_small",
+        "画面が小さすぎます (30x8 以上)",
+        "Window too small (30x8 or more)",
+    ),
+    ("ui.more_below", "j/k ▼", "j/k ▼"),
     (
         "logs.j_k_select_enter",
         "j/k:選択 Enter:開く Esc:閉じる",
@@ -520,8 +542,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "logs.end_follow_filter_pick",
-        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:logs.upload}:mclo.gs {k1:search.forward}:検索 {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ",
-        "{k1:cursor.bottom}:end+follow {k1:logs.filter_cycle}:filter {k1:logs.open}:pick file {k1:logs.upload}:upload {k1:search.forward}:search {k1:scroll.left}/{k1:scroll.right}:scroll :h help",
+        "{k1:cursor.bottom}:末尾+追従 {k1:logs.filter_cycle}:絞込 {k1:logs.open}:ファイル選択 {k1:search.forward}:検索 {k1:wrap.toggle}:折返し {k1:logs.upload}:mclo.gs {k1:scroll.left}/{k1:scroll.right}:横スクロール :h ヘルプ",
+        "{k1:cursor.bottom}:end+follow {k1:logs.filter_cycle}:filter {k1:logs.open}:pick file {k1:search.forward}:search {k1:wrap.toggle}:wrap {k1:logs.upload}:upload {k1:scroll.left}/{k1:scroll.right}:scroll :h help",
     ),
     ("logs.logs_tab", "ログタブ", "Logs tab"),
     (
@@ -945,8 +967,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "server.start_stop_input_search",
-        "{k1:server.start}:起動 {k1:server.stop}:停止 {k1:server.input}:入力 {k1:logs.upload}:mclo.gs {k1:search.forward}:検索 {k1:cursor.bottom}:追従 :stop :kill :restart :startcmd :h ヘルプ",
-        "{k1:server.start}:start {k1:server.stop}:stop {k1:server.input}:input {k1:logs.upload}:upload {k1:search.forward}:search {k1:cursor.bottom}:follow :stop :kill :restart :startcmd :h help",
+        "{k1:server.start}:起動 {k1:server.stop}:停止 {k1:server.input}:入力 {k1:logs.upload}:mclo.gs {k1:search.forward}:検索 {k1:cursor.bottom}:追従 {k1:wrap.toggle}:折返し :stop :kill :restart :startcmd :h ヘルプ",
+        "{k1:server.start}:start {k1:server.stop}:stop {k1:server.input}:input {k1:logs.upload}:upload {k1:search.forward}:search {k1:cursor.bottom}:follow {k1:wrap.toggle}:wrap :stop :kill :restart :startcmd :h help",
     ),
     (
         "server.server_tab_start_stop",
