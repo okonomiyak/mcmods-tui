@@ -491,6 +491,10 @@ impl WorldsTab {
 }
 
 impl Pane for WorldsTab {
+    fn prompting(&self) -> bool {
+        self.confirm.is_some()
+    }
+
     fn captures_input(&self) -> bool {
         self.confirm.is_some()
     }
@@ -639,15 +643,29 @@ impl Pane for WorldsTab {
                     crate::t!("overview.unknown"),
                 ),
             };
-            let line = format!(
-                "{}{:<18} 名前:{:<14} 版:{:<10} 最終プレイ:{:<21} {}",
-                if w.main { "* " } else { "  " },
+            let mark = if w.main { "* " } else { "  " };
+            let room = usize::from(wa.width.saturating_sub(2));
+            let full = format!(
+                "{mark}{:<18} 名前:{name:<14} 版:{ver:<10} 最終プレイ:{played:<21} {size}",
                 w.dir_name,
-                name,
-                ver,
-                played,
-                size
             );
+            // 広いときは今までどおり。狭いときは入る項目だけを並べる
+            let line = if room >= 100 {
+                full
+            } else {
+                let mut line = format!("{mark}{}  {size}", w.dir_name);
+                for extra in [
+                    format!("版:{ver}"),
+                    format!("名前:{name}"),
+                    format!("最終プレイ:{played}"),
+                ] {
+                    if crate::wrap::width(&line) + crate::wrap::width(&extra) + 2 <= room {
+                        line.push_str("  ");
+                        line.push_str(&extra);
+                    }
+                }
+                crate::wrap::truncate(&line, room)
+            };
             let st = if self.section == Section::Worlds && i == self.cursors[0] {
                 Style::new().add_modifier(Modifier::REVERSED)
             } else {
@@ -720,12 +738,16 @@ impl Pane for WorldsTab {
             .skip(self.tops[1])
             .take(rows)
             .map(|(i, b)| {
-                let t = format!(
-                    "  {:<42} {:>10}  {}",
-                    b.name,
-                    fmt_size(b.size),
-                    b.modified.map(crate::server::fmt_time).unwrap_or_default()
-                );
+                let room = usize::from(ba.width.saturating_sub(2));
+                let size = fmt_size(b.size);
+                let date = b.modified.map(crate::server::fmt_time).unwrap_or_default();
+                let t = if room >= 76 {
+                    format!("  {:<42} {size:>10}  {date}", b.name)
+                } else {
+                    // 名前は末尾 (日時) が見えるように縮め、日付は落とす
+                    let name = room.saturating_sub(crate::wrap::width(&size) + 3);
+                    format!("  {} {size}", crate::wrap::short_path(&b.name, name))
+                };
                 let st = if self.section == Section::Backups && i == self.cursors[1] {
                     Style::new().add_modifier(Modifier::REVERSED)
                 } else {
@@ -743,7 +765,10 @@ impl Pane for WorldsTab {
         f.render_widget(
             Paragraph::new(lines).block(
                 Block::bordered()
-                    .title(title)
+                    .title(crate::wrap::truncate(
+                        &title,
+                        ba.width.saturating_sub(2).into(),
+                    ))
                     .border_style(active(Section::Backups)),
             ),
             ba,
@@ -776,6 +801,7 @@ impl Pane for WorldsTab {
                 if self.section == Section::Datapacks && i == self.cursors[2] {
                     st = st.add_modifier(Modifier::REVERSED);
                 }
+                let t = crate::wrap::truncate(&t, da.width.saturating_sub(2).into());
                 Line::from(Span::styled(t, st))
             })
             .collect();
@@ -788,9 +814,12 @@ impl Pane for WorldsTab {
         f.render_widget(
             Paragraph::new(lines).block(
                 Block::bordered()
-                    .title(crate::i18n::tr_args(
-                        "worlds.datapacks_datapacks_space_to",
-                        &[("0", (self.level).to_string())],
+                    .title(crate::wrap::truncate(
+                        &crate::i18n::tr_args(
+                            "worlds.datapacks_datapacks_space_to",
+                            &[("0", (self.level).to_string())],
+                        ),
+                        da.width.saturating_sub(2).into(),
                     ))
                     .border_style(active(Section::Datapacks)),
             ),

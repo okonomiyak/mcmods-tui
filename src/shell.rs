@@ -110,6 +110,13 @@ pub struct Shell {
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
     pub help: bool,
+    pub help_scroll: crate::wrap::BoxScroll,
+    /// 確認の枠のスクロール。
+    pub box_scroll: crate::wrap::BoxScroll,
+    /// タブの帯の左端。
+    pub tab_scroll: usize,
+    /// 画面が小さすぎて何も出せていない。
+    pub too_small: bool,
     pub input: Option<InputState>,
     pub count: Option<usize>,
     pub prefix: Option<char>,
@@ -212,6 +219,10 @@ impl Shell {
             server,
             should_quit: false,
             help: false,
+            help_scroll: Default::default(),
+            box_scroll: Default::default(),
+            tab_scroll: 0,
+            too_small: false,
             input: None,
             count: None,
             prefix: None,
@@ -1003,7 +1014,10 @@ impl Shell {
     fn pane_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if self.help {
-            self.help = false;
+            if !self.help_scroll.key(key.code) {
+                self.help = false;
+                self.help_scroll = Default::default();
+            }
             return Vec::new();
         }
         let id = self.active_tab();

@@ -163,6 +163,17 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 変更した行だけ `key=value` で書き直します。何も変更しなければファイルはバイト単位で同一です。
 サーバーが起動中 (推定) のときは、保存後に `サーバー起動中: 再起動するまで反映されません` と表示します。
 
+## 狭い画面
+
+端末が狭くても使えるように、次のように表示を変えます (120 桁以上はふつうの表示です)。
+
+- タブの帯は、選択中のタブが必ず見えます。入らないときは他のタブを番号だけにし、さらに左右に送ります (`‹` `›`)。
+- 下の行のヒントは項目単位で後ろから省きます。長いメッセージは `…` で切り、全文は `:messages` で読めます。
+- 一覧は、ファイル → 元 → バージョンのように列を落とします。コンフィグは 70 桁未満でツリーかビューアの片方だけを出します
+  (`l` / `Enter` で開き、`h` で戻る)。
+- 確認の枠が画面に入りきらないときは `j` `k` でスクロールします。
+- 30x8 未満では「画面が小さすぎます」とだけ表示します (キー操作は効きます)。
+
 ## ログタブ
 
 `logs/latest.log` を開いて末尾を追従します (約 0.5 秒ごとに追記を確認。ファイルが切り詰められたり、
@@ -181,7 +192,9 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `f` | 絞込を切り替え (ALL → WARN以上 → ERROR) |
 | `o` | ファイル選択 (`j` `k` `Enter`、`Esc` で閉じる) |
 | `/` `?` `n` `N` | 検索 (大文字小文字を区別せず、一致箇所をハイライト) |
-| `zh` / `zl` (`←` `→`) | 横スクロール (長い行は折り返さず、横スクロールで読みます。`0` で戻す)。`:set wrap` は未対応です |
+| `w` / `:set wrap` `:set nowrap` | 長い行の折り返しを切り替え (既定は折り返す) |
+| `Ctrl-e` / `Ctrl-y` | 1 行下 / 上。画面より長い行では、行の中を先に進みます (`j` `k` `Ctrl-d` `Ctrl-f` も同じ) |
+| `zh` / `zl` (`←` `→`) | 折り返さないときの横スクロール (`0` で戻す) |
 | `r` / `:e` | 読み直し |
 | `U` / `:upload` | 表示中のログを mclo.gs にアップロード (確認あり。[詳細](#mclogs-へのアップロード)) |
 
@@ -264,7 +277,8 @@ CURSEFORGE_API_KEY=xxxxxxxx ./target/release/mcsrv-tui ~/server
 | `U` / `:upload` | コンソールの内容を mclo.gs にアップロード (確認あり。[詳細](#mclogs-へのアップロード)) |
 | `i` | コマンド入力 (vim の insert)。`Enter` で送信 (入力モードは続く)、`Esc` で戻る、`↑` `↓` で履歴 (起動中のみ。履歴は今回のセッション内) |
 | `j` `k` `gg` `G` `Ctrl-d` `Ctrl-u` | 移動。`G` は末尾へ移動して追従を再開 (上へ動くと追従停止) |
-| `/` `?` `n` `N` / `zh` `zl` / `:clear` | 検索 / 横スクロール / 画面を消す |
+| `w` / `:set wrap` `:set nowrap` | 長い行の折り返しを切り替え (既定は折り返す。ログタブと同じく `Ctrl-e` / `Ctrl-y` で行の中も移動) |
+| `/` `?` `n` `N` / `zh` `zl` / `:clear` | 検索 / 横スクロール (折り返さないとき) / 画面を消す |
 
 - **起動コマンド**: サーバーフォルダの `mcsrv-tui.toml` (任意) で指定できます。
   ```toml
@@ -812,6 +826,9 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
   scroll.left_cols         <Left>                 左へ 8 桁スクロール
   scroll.right_cols        <Right>                右へ 8 桁スクロール
   scroll.reset             0                      横スクロールを戻す
+  wrap.toggle              w                      長い行の折り返しを切り替え
+  scroll.line_down         <C-e>                  1 行下へ (長い行は行の中を進む)
+  scroll.line_up           <C-y>                  1 行上へ
 [worlds]
   worlds.section_prev      [                      前のセクション
   worlds.section_next      ]                      次のセクション
@@ -853,6 +870,9 @@ mcsrv.define_lang("xx", { ["tab.overview"] = "Home" })
   scroll.left_cols         <Left>                 左へ 8 桁スクロール
   scroll.right_cols        <Right>                右へ 8 桁スクロール
   scroll.reset             0                      横スクロールを戻す
+  wrap.toggle              w                      長い行の折り返しを切り替え
+  scroll.line_down         <C-e>                  1 行下へ (長い行は行の中を進む)
+  scroll.line_up           <C-y>                  1 行上へ
 [modrinth]
   modrinth.install         I                      導入 (一覧: 最新の対応版 / 詳細: 選択中のバージョン)
   modrinth.search          i                      検索語を入力 (Enter で検索)

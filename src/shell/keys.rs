@@ -111,6 +111,10 @@ impl Shell {
     }
 
     pub(super) fn dispatch_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        // 画面に何も出ていないときは、確認に「はい」と答えさせない
+        if self.too_small && matches!(key.code, KeyCode::Char('y' | 'Y')) {
+            return Vec::new();
+        }
         if self.quit_confirm {
             return self.quit_confirm_key(key);
         }
@@ -207,13 +211,18 @@ impl Shell {
         let Some(p) = self.popup.as_mut() else {
             return;
         };
-        let last = p.lines.len().saturating_sub(1);
+        // 上限は描くときに折り返した行数で直す
+        let last = usize::MAX;
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down if !ctrl => p.scroll = (p.scroll + 1).min(last),
+            KeyCode::Char('j') | KeyCode::Down if !ctrl => {
+                p.scroll = p.scroll.saturating_add(1).min(last)
+            }
             KeyCode::Char('k') | KeyCode::Up if !ctrl => p.scroll = p.scroll.saturating_sub(1),
-            KeyCode::Char('d') if ctrl => p.scroll = (p.scroll + 10).min(last),
+            KeyCode::Char('d') if ctrl => p.scroll = p.scroll.saturating_add(10).min(last),
             KeyCode::Char('u') if ctrl => p.scroll = p.scroll.saturating_sub(10),
-            KeyCode::Char('f') | KeyCode::PageDown => p.scroll = (p.scroll + 20).min(last),
+            KeyCode::Char('f') | KeyCode::PageDown => {
+                p.scroll = p.scroll.saturating_add(20).min(last)
+            }
             KeyCode::Char('b') | KeyCode::PageUp => p.scroll = p.scroll.saturating_sub(20),
             KeyCode::Char('G') | KeyCode::End => p.scroll = last,
             KeyCode::Char('g') | KeyCode::Home => p.scroll = 0,
@@ -449,10 +458,28 @@ impl Shell {
                 )
             })
             .collect();
+        // 一覧タブで下の行に出る、選択中の項目のエラーや不足している依存
+        let id = self.active_tab();
+        if self.is_list_tab(id)
+            && let Some(e) = self.list_app(id).current_entry()
+        {
+            if let crate::api::UpdateStatus::Error(m) = &e.update {
+                lines.push(format!("{}: {m}", e.name));
+            }
+            if !e.missing_deps.is_empty() {
+                let deps = e.missing_deps.join(", ");
+                lines.push(format!(
+                    "{}: {}",
+                    e.name,
+                    crate::i18n::tr_args("ui.missing_deps_2", &[("0", deps)])
+                ));
+            }
+        }
         if lines.is_empty() {
             lines.push(crate::t!("popup.no_messages"));
         }
-        let scroll = lines.len().saturating_sub(1);
+        // 末尾を見せる (描くときに上限まで戻す)
+        let scroll = usize::MAX;
         self.popup = Some(Popup {
             title: crate::t!("popup.messages"),
             lines,

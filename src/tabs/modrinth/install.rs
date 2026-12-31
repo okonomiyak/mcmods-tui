@@ -323,6 +323,10 @@ impl ModrinthTab {
     }
 
     pub(super) fn confirm_key(&mut self, key: KeyEvent, out: &mut Out) {
+        if self.box_scroll.key(key.code) {
+            return;
+        }
+        self.box_scroll = Default::default();
         let Some(c) = self.confirm.take() else { return };
         if matches!(key.code, KeyCode::Char('y' | 'Y')) {
             self.run_install(c.items, out);

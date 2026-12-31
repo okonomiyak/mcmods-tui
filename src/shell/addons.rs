@@ -23,7 +23,7 @@ use crate::addon::{self, Tail, sanitize};
 use crate::keymap::{Key, notation_seq};
 use crate::lua::{Cmd, LuaHost};
 use crate::tabs::server::ServerMsg;
-use crate::tabs::{DrawCtx, Out, Pane, Sender, TabId, nav, scroll_into_view};
+use crate::tabs::{DrawCtx, Out, Pane, Sender, TabId, nav};
 
 const LOG_EVENTS: &[&str] = &["log_line", "player_join", "player_leave", "chat"];
 /// 1 回の処理で配る `tab_change` の上限 (ハンドラがタブを切り替え続けても止まる)。
@@ -106,7 +106,8 @@ pub struct AddonTab {
     hint: String,
     rows: Vec<Vec<Piece>>,
     cursor: usize,
-    top: usize,
+    scroll: crate::wrap::Scroll,
+    width: u16,
     height: u16,
     size: (u16, u16),
     dirty: bool,
@@ -119,6 +120,26 @@ pub struct AddonTab {
 impl AddonTab {
     fn text(&self, i: usize) -> String {
         self.rows[i].iter().map(|p| p.text.as_str()).collect()
+    }
+
+    /// `i` 番目の行を折り返した表示行。`ctx.row` は折り返し前の行のまま。
+    fn wrapped(&self, i: usize) -> Vec<Line<'static>> {
+        let line = Line::from(
+            self.rows[i]
+                .iter()
+                .map(|p| {
+                    let mut st = Style::new();
+                    if let Some(c) = p.fg.as_deref().and_then(color) {
+                        st = st.fg(c);
+                    }
+                    if p.bold {
+                        st = st.add_modifier(Modifier::BOLD);
+                    }
+                    Span::styled(p.text.clone(), st)
+                })
+                .collect::<Vec<_>>(),
+        );
+        crate::wrap::wrap_line(&line, self.width.into(), false)
     }
 
     fn find(&mut self, forward: bool, count: usize, out: &mut Out) {
@@ -154,6 +175,16 @@ fn color(name: &str) -> Option<Color> {
 
 impl Pane for AddonTab {
     fn on_key(&mut self, key: KeyEvent, count: Option<usize>, _out: &mut Out) {
+        // 画面より長い行は、先にその中を進む
+        let h = usize::from(self.height);
+        if self.cursor < self.rows.len()
+            && let Some(delta) = crate::tabs::logview::within_delta(&key, count, h)
+        {
+            let n = self.wrapped(self.cursor).len();
+            if self.scroll.within(self.cursor, h, delta, n) {
+                return;
+            }
+        }
         match nav(
             self.cursor,
             self.rows.len(),
@@ -194,36 +225,28 @@ impl Pane for AddonTab {
     }
     fn draw(&mut self, f: &mut Frame, area: Rect, _ctx: &DrawCtx) {
         self.height = area.height;
+        self.width = area.width;
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
-        self.top = scroll_into_view(self.top, self.cursor, area.height as usize, self.rows.len());
-        let lines: Vec<Line> = self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(self.top)
-            .take(area.height as usize)
-            .map(|(i, row)| {
-                let line = Line::from(
-                    row.iter()
-                        .map(|p| {
-                            let mut st = Style::new();
-                            if let Some(c) = p.fg.as_deref().and_then(color) {
-                                st = st.fg(c);
-                            }
-                            if p.bold {
-                                st = st.add_modifier(Modifier::BOLD);
-                            }
-                            Span::styled(p.text.clone(), st)
-                        })
-                        .collect::<Vec<_>>(),
-                );
+        let h = usize::from(area.height);
+        let mut scroll = self.scroll;
+        scroll.place(self.cursor, self.rows.len(), h, false, |i| {
+            self.wrapped(i).len()
+        });
+        self.scroll = scroll;
+        let mut lines: Vec<Line> = Vec::new();
+        let mut skip = scroll.sub;
+        for i in scroll.top..self.rows.len() {
+            for mut line in self.wrapped(i).into_iter().skip(skip) {
                 if i == self.cursor {
-                    line.style(Style::new().add_modifier(Modifier::REVERSED))
-                } else {
-                    line
+                    line = line.style(Style::new().add_modifier(Modifier::REVERSED));
                 }
-            })
-            .collect();
+                lines.push(line);
+            }
+            skip = 0;
+            if lines.len() >= h {
+                break;
+            }
+        }
         f.render_widget(Paragraph::new(lines), area);
     }
 }
@@ -1139,6 +1162,14 @@ impl Shell {
     }
 
     pub(super) fn addon_prompt_key(&mut self, key: KeyEvent) {
+        let typing = self
+            .addon_prompt_active()
+            .is_some_and(|p| p.input.is_some());
+        // 枠に収まらない確認は j / k でスクロールする
+        if !typing && self.box_scroll.key(key.code) {
+            return;
+        }
+        self.box_scroll = Default::default();
         match self.prompt_kind() {
             Some(PromptKind::Install) => return self.answer_install(key),
             Some(PromptKind::Wget) => {

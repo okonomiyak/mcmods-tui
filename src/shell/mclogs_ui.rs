@@ -89,6 +89,10 @@ impl Shell {
     }
 
     pub(super) fn mclogs_confirm_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        if self.box_scroll.key(key.code) {
+            return Vec::new();
+        }
+        self.box_scroll = Default::default();
         let yes = matches!(key.code, KeyCode::Char('y' | 'Y'))
             && !key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some((file, body)) = self.upload_confirm.take() {
