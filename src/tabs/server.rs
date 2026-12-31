@@ -1471,12 +1471,9 @@ impl Pane for ServerTab {
         self.cursor = self.cursor.min(self.lines.len().saturating_sub(1));
         let rows = self.screen();
         if rows.is_empty() {
-            f.render_widget(
-                Paragraph::new(crate::t!("server.s_to_start_startcmd"))
-                    .style(dim)
-                    .wrap(ratatui::widgets::Wrap { trim: false }),
-                body,
-            );
+            let text = crate::t!("server.s_to_start_startcmd");
+            let text = wrap::wrap_lines(&[Line::from(text)], self.view_width, true);
+            f.render_widget(Paragraph::new(text).style(dim), body);
         } else {
             f.render_widget(Paragraph::new(rows), body);
         }

@@ -897,10 +897,9 @@ impl ModrinthTab {
             } else {
                 crate::t!("modrinth.not_loaded")
             };
+            let text = crate::wrap::wrap_lines(&[Line::from(text)], w, true);
             f.render_widget(
-                Paragraph::new(text)
-                    .style(Style::new().fg(Color::DarkGray))
-                    .wrap(ratatui::widgets::Wrap { trim: true }),
+                Paragraph::new(text).style(Style::new().fg(Color::DarkGray)),
                 list,
             );
         }
@@ -916,10 +915,9 @@ impl ModrinthTab {
                 .current_hit()
                 .map(|h| h.description.clone())
                 .unwrap_or_default();
+            let text = crate::wrap::wrap_lines(&[Line::from(text)], w, true);
             f.render_widget(
-                Paragraph::new(text)
-                    .style(Style::new().fg(Color::DarkGray))
-                    .wrap(ratatui::widgets::Wrap { trim: true }),
+                Paragraph::new(text).style(Style::new().fg(Color::DarkGray)),
                 r,
             );
         }
