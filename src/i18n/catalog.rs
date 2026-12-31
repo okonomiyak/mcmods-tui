@@ -2501,8 +2501,8 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ),
     (
         "sd.auth",
-        "権限がありません ({detail})。パスワードは聞けないため、サーバー用ユーザーで mcsrv-tui を起動するか、sudoers の NOPASSWD (または polkit のルール) で該当する systemctl だけを許可し、mcsrv-tui.toml に systemd_sudo = true を書いてください (README 参照)",
-        "Permission denied ({detail}). mcsrv-tui never asks for a password: run it as the server user, or allow just those systemctl commands via sudoers NOPASSWD (or a polkit rule) and set systemd_sudo = true in mcsrv-tui.toml (see README)",
+        "権限がありません ({detail})。パスワードは聞けないため、サーバー用ユーザーで mcsrv-tui を起動するか、sudoers の NOPASSWD (または polkit のルール) で該当する systemctl だけを許可し、mcsrv-tui.toml に systemd_sudo = true を書いてください (docs/systemd.md 参照)",
+        "Permission denied ({detail}). mcsrv-tui never asks for a password: run it as the server user, or allow just those systemctl commands via sudoers NOPASSWD (or a polkit rule) and set systemd_sudo = true in mcsrv-tui.toml (see docs/systemd.md)",
     ),
     (
         "sd.not_found",

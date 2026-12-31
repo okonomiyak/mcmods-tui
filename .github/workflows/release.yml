@@ -77,7 +77,7 @@ jobs:
           case "$GITHUB_REF" in refs/tags/*) ;; *) version="dev-${GITHUB_SHA::7}";; esac
           name="mcsrv-tui-${version}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          cp README.md LICENSE "dist/$name/"
+          cp -r README.md README.en.md LICENSE docs examples "dist/$name/"
           cd dist
           cp "../target/${{ matrix.target }}/release/mcsrv-tui" "$name/"
           tar czf "$name.tar.gz" "$name"

@@ -134,7 +134,7 @@ TUI では `:addon install <取得元>` と `:addon update [名前]` です (`Ta
 ## API
 
 `init.lua` で使える `mcsrv.keymap` `mcsrv.send` `mcsrv.notify` `mcsrv.action` `mcsrv.tab` `mcsrv.set_option`
-`mcsrv.lang` などもそのまま使えます (README の「設定 (Lua)」)。
+`mcsrv.lang` などもそのまま使えます ([設定 (Lua)](lua.md))。
 `mcsrv.lang()` を引数なしで呼ぶと、いまの言語 (`"ja"` / `"en"` / 自作言語名) が返ります。
 下の API は `init.lua` からも使えます。
 
