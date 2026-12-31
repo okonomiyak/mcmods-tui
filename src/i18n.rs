@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 
 use crate::keymap::ActionDef;
 
@@ -56,17 +56,61 @@ impl Lang {
         builtin(id, false).map(str::to_string)
     }
 
-    pub fn is_known_lang(&self, name: &str) -> bool {
-        matches!(name, "ja" | "en") || self.custom.contains_key(name)
+    /// 指定された名前を言語名にする。自作言語はそのまま、内蔵は別名も受ける。
+    pub fn resolve(&self, name: &str) -> Option<String> {
+        if self.custom.contains_key(name) {
+            return Some(name.to_string());
+        }
+        builtin_alias(name).map(str::to_string)
     }
 }
 
+/// `en_US`・`ja_JP.UTF-8` などを内蔵言語の名前にする (大文字小文字は問わない)。
+pub fn builtin_alias(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.split(['.', '@']).next().unwrap_or_default();
+    let (lang, region) = match base.split_once(['-', '_']) {
+        Some((l, r)) => (l, Some(r)),
+        None => (base, None),
+    };
+    let region_ok = region.is_none_or(|r| {
+        (r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))
+            || (r.len() == 3 && r.bytes().all(|b| b.is_ascii_digit()))
+    });
+    BUILTIN_LANGS
+        .iter()
+        .map(|(code, _)| *code)
+        .find(|c| *c == lang && region_ok)
+}
+
+/// 選んだ言語を覚えておくファイル (状態フォルダの中)。
+const SAVED_FILE: &str = "lang";
+
+/// `:lang` で選んだ言語を読む。
+pub fn load_saved(state_dir: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(state_dir.join(SAVED_FILE)).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// `:lang` で選んだ言語を覚える。
+pub fn save(state_dir: &std::path::Path, name: &str) -> std::io::Result<()> {
+    crate::addon::write_atomic(&state_dir.join(SAVED_FILE), name.as_bytes())
+}
+
+static INDEX: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
+    CATALOG
+        .iter()
+        .map(|(id, ja, en)| (*id, (*ja, *en)))
+        .collect()
+});
+
 fn builtin(id: &str, en: bool) -> Option<&'static str> {
-    let e = CATALOG.iter().find(|(i, _, _)| *i == id)?;
+    let &(ja, english) = INDEX.get(id)?;
     if en {
-        (!e.2.is_empty()).then_some(e.2)
+        (!english.is_empty()).then_some(english)
     } else {
-        Some(e.1)
+        Some(ja)
     }
 }
 
@@ -162,8 +206,8 @@ pub fn action_desc(d: &ActionDef) -> String {
     }
 }
 
-/// ビルトイン言語の名前。
-pub const BUILTIN_LANGS: &[&str] = &["ja", "en"];
+/// 内蔵言語の名前と、その言語での呼び名。
+pub const BUILTIN_LANGS: &[(&str, &str)] = &[("ja", "日本語"), ("en", "English")];
 
 #[cfg(test)]
 mod tests {

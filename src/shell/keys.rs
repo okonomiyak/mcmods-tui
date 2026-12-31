@@ -361,6 +361,7 @@ impl Shell {
             crate::t!("help.help")
         ));
         out.extend(GLOBAL_COMMANDS.iter().map(|id| crate::i18n::tr(id)));
+        out.push(crate::t!("help.cmd_lang"));
         out.push(crate::t!("help.cmd_addons"));
         out.extend(addon_help);
         out.push(String::new());

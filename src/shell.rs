@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 mod addons;
 mod keys;
+mod lang;
 mod luacfg;
 mod mclogs_ui;
 mod sdui;
@@ -135,6 +136,7 @@ pub struct Shell {
     pub lua_explicit: bool,
     /// 言語を他のスレッドの既定にもする (main だけが立てる)。
     pub lang_global: bool,
+    lang: lang::LangState,
     /// mclo.gs の API (Lua の `mclogs_api` で変えられる)。
     pub mclogs_api: String,
     /// systemd 連携と疎通確認の状態。
@@ -236,6 +238,7 @@ impl Shell {
             lua_path: None,
             lua_explicit: false,
             lang_global: false,
+            lang: Default::default(),
             mclogs_api: crate::mclogs::DEFAULT_API.to_string(),
             sd,
             offline: opts.offline,
@@ -661,6 +664,9 @@ impl Shell {
         if let Some(v) = self.wget_command(cmd) {
             return Some(v);
         }
+        if let Some(v) = self.lang_command(cmd) {
+            return Some(v);
+        }
         if !self.multi_tab() {
             return None;
         }
@@ -958,7 +964,11 @@ impl Shell {
             let m = self.list_app(id);
             if m.confirm.is_none() && m.mode == Mode::Command && key.code == KeyCode::Enter {
                 let cmd = m.input.trim().to_string();
-                if let Some(v) = self.addon_command(&cmd).or_else(|| self.wget_command(&cmd)) {
+                if let Some(v) = self
+                    .addon_command(&cmd)
+                    .or_else(|| self.wget_command(&cmd))
+                    .or_else(|| self.lang_command(&cmd))
+                {
                     let m = self.list_app(id);
                     m.input.clear();
                     m.mode = Mode::Normal;

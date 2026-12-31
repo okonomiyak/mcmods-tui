@@ -1727,6 +1727,11 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "  :keymaps / :messages        List key bindings / recent messages",
     ),
     (
+        "help.cmd_lang",
+        "  :lang [ja|en]               言語の一覧 / 切り替え",
+        "  :lang [ja|en]               List / switch the UI language",
+    ),
+    (
         "help.cmd_quit",
         "  :q / :q! / :wq / :x         終了 (設定に未保存の変更があると :q は拒否)",
         "  :q / :q! / :wq / :x         Quit (:q is refused while settings have unsaved changes)",
@@ -3410,5 +3415,121 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
         "help.cmd_addons",
         "  :addons / :addon …          アドオンの管理",
         "  :addons / :addon …          Manage addons",
+    ),
+    ("lang.title", "言語", "Language"),
+    (
+        "lang.changed",
+        "言語を {name} にしました",
+        "Language set to {name}",
+    ),
+    (
+        "lang.init_lua_wins",
+        "{msg} (init.lua の指定があるため、次回の起動では init.lua の言語になります)",
+        "{msg} (init.lua sets a language, so it wins on the next start)",
+    ),
+    (
+        "lang.save_failed",
+        "{msg} (保存できませんでした: {e})",
+        "{msg} (could not save it: {e})",
+    ),
+    (
+        "lang.unknown",
+        "不明な言語: {name} (:lang で一覧)",
+        "Unknown language: {name} (:lang lists them)",
+    ),
+    (
+        "cli.about",
+        "Minecraft サーバーディレクトリを管理する TUI",
+        "TUI for managing a Minecraft server directory",
+    ),
+    (
+        "cli.help.dir",
+        "サーバーのディレクトリ (mods フォルダそのものを指定すると MOD 一覧だけを開く)",
+        "Server directory (give a mods folder itself to open only the mod list)",
+    ),
+    (
+        "cli.help.mc_version",
+        "更新チェック対象の Minecraft バージョン (省略時は自動推定)",
+        "Minecraft version for update checks (auto-detected if omitted)",
+    ),
+    (
+        "cli.help.loader",
+        "更新チェック対象のローダー (省略時は自動推定)",
+        "Loader for update checks (auto-detected if omitted)",
+    ),
+    (
+        "cli.help.offline",
+        "ネットワークを使った更新チェックをしない",
+        "Do not check for updates over the network",
+    ),
+    (
+        "cli.help.image_protocol",
+        "アイコンの画像プロトコル (auto: 端末に問い合わせて自動判定)",
+        "Image protocol for icons (auto: ask the terminal)",
+    ),
+    (
+        "cli.help.export",
+        "TUI を開かず、一覧を書き出して終了する (md / csv / json)",
+        "Export the list and exit without opening the TUI (md / csv / json)",
+    ),
+    (
+        "cli.help.output",
+        "--export の出力先 (省略時は標準出力)",
+        "Output file for --export (stdout if omitted)",
+    ),
+    (
+        "cli.help.config",
+        "Lua 設定ファイル (省略時は $XDG_CONFIG_HOME/mcsrv-tui/init.lua。サーバーのフォルダからは読みません)",
+        "Lua config file (default $XDG_CONFIG_HOME/mcsrv-tui/init.lua; never read from the server folder)",
+    ),
+    (
+        "cli.help.addons_dir",
+        "アドオンのフォルダ (省略時は設定フォルダの addons。サーバーのフォルダからは読みません)",
+        "Add-on folder (default addons in the config folder; never read from the server folder)",
+    ),
+    (
+        "cli.help.no_addons",
+        "アドオンを読み込まない",
+        "Do not load add-ons",
+    ),
+    (
+        "cli.help.new_addon",
+        "アドオンのひな形を作って終了する",
+        "Create an add-on template and exit",
+    ),
+    (
+        "cli.help.list_addons",
+        "アドオンの一覧を表示して終了する",
+        "List add-ons and exit",
+    ),
+    (
+        "cli.help.check_addon",
+        "アドオンを読み込んで登録内容を表示して終了する (TUI・通信なし)",
+        "Load an add-on, show what it registers and exit (no TUI, no network)",
+    ),
+    (
+        "cli.help.install_addon",
+        "アドオンをインストールして終了する (同梱の名前 / owner/repo[/path][@ref] / フォルダのパス)",
+        "Install an add-on and exit (bundled name / owner/repo[/path][@ref] / folder path)",
+    ),
+    (
+        "cli.help.update_addons",
+        "インストールしたアドオンを更新して終了する (名前を省略するとすべて)",
+        "Update installed add-ons and exit (all if no name is given)",
+    ),
+    (
+        "cli.help.yes",
+        "--install-addon / --update-addons の確認を省略する",
+        "Skip the confirmation of --install-addon / --update-addons",
+    ),
+    (
+        "cli.help.list_actions",
+        "キーマップのコンテキストとアクションの一覧を表示して終了する",
+        "List keymap contexts and actions and exit",
+    ),
+    (
+        "cli.help.lang",
+        "表示の言語 (ja / en、または init.lua で定義した言語)",
+        "UI language (ja / en, or one defined in init.lua)",
     ),
 ];

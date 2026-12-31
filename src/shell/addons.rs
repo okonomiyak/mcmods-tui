@@ -1121,6 +1121,16 @@ impl Shell {
             self.addons.completion = (list.len() > 1).then(|| (first.clone(), list, 0));
             return Some(first);
         }
+        if let Some(part) = input.strip_prefix("lang ") {
+            let list: Vec<String> = self
+                .lang_candidates(part)
+                .into_iter()
+                .map(|c| format!("lang {c}"))
+                .collect();
+            let first = list.first()?.clone();
+            self.addons.completion = Some((first.clone(), list, 0));
+            return Some(first);
+        }
         let rest = input.strip_prefix("addon ")?;
         let (head, part, words): (String, &str, Vec<String>) = match rest.split_once(' ') {
             None => (
