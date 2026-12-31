@@ -11,8 +11,10 @@ mod luacfg;
 mod mclogs_ui;
 mod sdui;
 mod wget;
+
 pub use addons::{AddonTab, Addons, Prompt};
 pub use keys::{Popup, PopupKind, expand_template};
+pub(crate) use keys::{default_mods_help, default_mods_hint};
 pub use sdui::SdState;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -70,16 +72,6 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     v.push(TabId::Modrinth);
     v
 }
-
-/// グローバルなヘルプ (タブ切り替え)。
-pub const GLOBAL_HELP: &[&str] = &[
-    "タブ (全タブ共通)",
-    "  gt / gT / Tab / Shift-Tab   次 / 前のタブ (3gt で 3 番目へ)",
-    "  :tab N / :tabn / :tabp      タブを移動 (:tabfirst :tablast)",
-    "  :h / F1 / ?(概要のみ)        このヘルプ",
-    "  :q / :q! / :wq / :x         終了 (設定に未保存の変更があると :q は拒否)",
-    "",
-];
 
 pub struct Shell {
     pub dir: PathBuf,

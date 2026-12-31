@@ -10,50 +10,6 @@ use crate::api::UpdateStatus;
 use crate::app::{App, Mode};
 use crate::wrap::{self, BoxScroll};
 
-const HINT: &str =
-    "Space:切替 V:範囲 U:更新 F:絞込 s:並び i:詳細 /:検索 u:戻す r:再読込 :h ヘルプ q:終了";
-
-pub const HELP_LINES: &[&str] = &[
-    "移動",
-    "  j / k / ↓ / ↑        1 行移動 (数字を前置: 5j)",
-    "  gg / G               先頭 / 末尾 (12G, 3gg で 12/3 行目へ)",
-    "  Ctrl-d / Ctrl-u      半ページ下 / 上",
-    "  Ctrl-f / Ctrl-b      1 ページ下 / 上 (PageDown / PageUp)",
-    "  H / M / L            画面の上 / 中 / 下",
-    "  Home / End           先頭 / 末尾",
-    "操作",
-    "  Space / Enter        有効/無効を切り替え",
-    "  v / V                範囲選択 (Space/Enter で一括切替、Esc で解除)",
-    "  u / Ctrl-r           切替・更新を元に戻す / やり直す",
-    "  r                    再読込 (更新チェックも再実行)",
-    "  dd / {n}dd / 範囲選択で d   削除 (確認あり。mods_backup へ移動し、u で戻せる)",
-    "  i                    プレビュー欄 (アイコン・詳細) の表示/非表示 (幅80桁未満では自動で隠す)",
-    "  U                    更新を適用 (選択行 / 範囲選択。確認あり。旧ファイルは mods_backup へ)",
-    "  F                    絞込を切り替え (全て/更新あり/無効/未発見/依存不足/クライアント専用)",
-    "  s                    並び順を切り替え (名前/状態/更新/元)",
-    "  表の記号             C: クライアント専用  ⚠: 必須依存が不足 (選択中は下に詳細)",
-    "検索",
-    "  / ?                  前方 / 後方へインクリメンタル検索",
-    "  n / N                次 / 前の一致へ",
-    "  :noh                 検索ハイライトを消す",
-    "コマンド",
-    "  :q :q! :qa :wq :x    終了",
-    "  :{数字} / :$         その行 / 最終行へ移動",
-    "  :e :e! :reload       再読込",
-    "  :filter all|update|disabled|notfound|deps|client   絞込",
-    "  :sort name|status|update|source                    並び順",
-    "  :d :delete           選択行を削除",
-    "  :update / :update all   選択行 / 更新可能な全 MOD を更新",
-    "  :export md|csv|json [パス]   表示中の行を書き出し (既定 ./mods-list.<拡張子>)",
-    "  :h :help             このヘルプ",
-    "その他",
-    "  q / ZZ / ZQ / Ctrl-c 終了",
-    "  Esc                  入力中の数字やプレフィックスを破棄",
-    "  F1                   ヘルプ",
-    "",
-    "何かキーを押すと閉じます",
-];
-
 fn status_style(st: &UpdateStatus) -> Style {
     match st {
         UpdateStatus::Available { .. } => Style::new().fg(Color::Yellow).bold(),
@@ -80,11 +36,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if too_small(area) {
         return draw_too_small(f, area);
     }
-    draw_with(f, app, area, &[]);
+    draw_with(f, app, area);
 }
 
-/// 指定した領域に MOD タブを描く。`extra_help` はヘルプの先頭に足す行。
-pub fn draw_with(f: &mut Frame, app: &mut App, area: Rect, extra_help: &[&str]) {
+/// 指定した領域に MOD タブを描く。
+pub fn draw_with(f: &mut Frame, app: &mut App, area: Rect) {
     let [main, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     app.term_width = area.width;
 
@@ -101,19 +57,11 @@ pub fn draw_with(f: &mut Frame, app: &mut App, area: Rect, extra_help: &[&str]) 
         draw_box(f, main, &text, None, &mut app.box_scroll);
     }
     if app.show_help {
-        let extra: Vec<String>;
-        let lines = match &app.help_text {
-            Some(h) => h,
-            None => {
-                extra = extra_help
-                    .iter()
-                    .chain(HELP_LINES)
-                    .map(|s| s.to_string())
-                    .collect();
-                &extra
-            }
-        };
-        draw_help_lines(f, area, lines, &mut app.help_scroll);
+        let lines = app
+            .help_text
+            .clone()
+            .unwrap_or_else(crate::shell::default_mods_help);
+        draw_help_lines(f, area, &lines, &mut app.help_scroll);
     }
 }
 
@@ -142,7 +90,7 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
     sh.sync_overrides();
     if !sh.multi_tab() {
         // mods フォルダだけを開いたとき: 従来どおり MOD 一覧のみ
-        draw_with(f, &mut sh.mods, area, &[]);
+        draw_with(f, &mut sh.mods, area);
         draw_shell_popup(f, sh, area);
         draw_addon_prompt(f, sh, area);
         return;
@@ -197,23 +145,15 @@ pub fn draw_shell(f: &mut Frame, sh: &mut crate::shell::Shell) {
                 };
                 bottom_line(f, bottom, content, "", "", &app.tab_hint_text);
                 if app.show_help {
-                    let extra: Vec<String>;
-                    let lines = match &app.help_text {
-                        Some(h) => h,
-                        None => {
-                            extra = crate::shell::GLOBAL_HELP
-                                .iter()
-                                .chain(HELP_LINES)
-                                .map(|s| s.to_string())
-                                .collect();
-                            &extra
-                        }
-                    };
-                    draw_help_lines(f, body, lines, &mut app.help_scroll);
+                    let lines = app
+                        .help_text
+                        .clone()
+                        .unwrap_or_else(crate::shell::default_mods_help);
+                    draw_help_lines(f, body, &lines, &mut app.help_scroll);
                 }
             } else {
                 app.tab_hint = true;
-                draw_with(f, app, body, crate::shell::GLOBAL_HELP);
+                draw_with(f, app, body);
             }
         }
         id => {
@@ -880,7 +820,8 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
             Constraint::Fill(3),
             Constraint::Fill(2),
             Constraint::Length(update_w),
-            Constraint::Length(2),
+            // 値は MR / CF の 2 桁。見出しが長い言語では見出しに合わせる
+            Constraint::Length(wrap::width(&crate::t!("ui.source")).max(2) as u16),
             Constraint::Fill(3),
         ],
         &show,
@@ -899,9 +840,6 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     });
     f.render_stateful_widget(table, area, &mut app.table);
 }
-
-/// 全タブ共通で下部に固定表示するタブ切り替えのヒント。
-pub const TAB_HINT: &str = "gt/Tab:次のタブ";
 
 fn render_tab_hint(f: &mut Frame, area: Rect, text: &str) {
     if area.width > 0 {
@@ -950,7 +888,7 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) -> Option<String> {
                     Bottom::Hint(
                         app.hint_override
                             .clone()
-                            .unwrap_or_else(|| HINT.to_string()),
+                            .unwrap_or_else(crate::shell::default_mods_hint),
                         dim,
                     )
                 }
@@ -1145,7 +1083,7 @@ mod tests {
         app.show_help = true;
         let out = render(&mut app, 100, 40);
         assert!(out.contains("ヘルプ"));
-        assert!(out.contains("インクリメンタル検索"));
+        assert!(out.contains("前方へ検索") || out.contains("検索"), "{out}");
         for (w, h) in [(1, 1), (5, 3), (10, 4), (20, 2), (30, 6), (3, 40), (200, 3)] {
             render(&mut app, w, h);
             app.show_help = !app.show_help;

@@ -2,7 +2,7 @@ mod shellkit;
 
 use mcsrv_tui::server::config::{self, MAX_VIEW_BYTES};
 use mcsrv_tui::shell::Shell;
-use mcsrv_tui::tabs::config::{Focus, NO_FOLDERS, RUNNING_NOTE};
+use mcsrv_tui::tabs::config::Focus;
 use mcsrv_tui::tabs::{Pane, TabId};
 use shellkit::*;
 
@@ -68,7 +68,7 @@ fn roots_are_shown_in_order_and_missing_ones_are_hidden() {
 fn nothing_found_shows_the_notice() {
     let d = fake_server();
     let mut sh = config_shell(&d);
-    assert!(render(&mut sh, 100, 20).contains(NO_FOLDERS));
+    assert!(render(&mut sh, 100, 20).contains(&mcsrv_tui::t!("config.config_folders_not_found")));
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn editing_while_running_warns_about_restart() {
     set_editor("true");
     let mut sh = config_shell(&d);
     sk(&mut sh, "/zeta<CR>e");
-    assert_eq!(msg(&sh), RUNNING_NOTE);
+    assert_eq!(msg(&sh), mcsrv_tui::t!("config.server_is_running_changes"));
 }
 
 #[test]

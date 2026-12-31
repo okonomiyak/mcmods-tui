@@ -96,7 +96,7 @@ pub struct ModrinthClient {
 impl ModrinthClient {
     pub fn new(base: &str) -> Self {
         Self {
-            http: build_client(base).expect("HTTP クライアントを作れません"),
+            http: build_client(base).expect("cannot create the HTTP client"),
             base: base.trim_end_matches('/').to_string(),
         }
     }

@@ -14,8 +14,6 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table};
 use super::{DrawCtx, Out, Pane, nav, scroll_into_view};
 use crate::server::props::{KeyDef, Props, Ty, find_def, known_keys, ty_label, validate};
 
-pub const E37: &str = "E37: 変更が保存されていません (:q! で破棄)";
-
 #[derive(Debug, Clone)]
 pub struct Editor {
     pub key: String,
@@ -404,13 +402,7 @@ impl SettingsTab {
         ])];
         match def {
             Some(d) => {
-                let pid = format!("prop.{}", d.key);
-                let text = crate::i18n::tr(&pid);
-                v.push(Line::from(if text == pid {
-                    d.desc.to_string()
-                } else {
-                    text
-                }));
+                v.push(Line::from(crate::i18n::tr(&format!("prop.{}", d.key))));
                 v.push(Line::from(vec![
                     Span::styled(crate::t!("settings.type"), dim),
                     Span::raw(ty_label(d.ty)),

@@ -229,7 +229,7 @@ impl App {
             plugin: false,
             tab_hint: false,
             hint_override: None,
-            tab_hint_text: crate::ui::TAB_HINT.to_string(),
+            tab_hint_text: String::new(),
             help_text: None,
             showcmd_override: None,
             offline: opts.offline,

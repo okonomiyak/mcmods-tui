@@ -25,12 +25,6 @@ use crate::server::systemd::Verb;
 use crate::wrap::{self, Scroll};
 
 pub const CONSOLE_CAP: usize = 20_000;
-pub const EULA_PROMPT: &str = "EULA (https://aka.ms/MinecraftEULA) に同意して起動しますか? (y/n)";
-pub const STOP_PROMPT: &str = "サーバーを停止しますか? (y/n)";
-pub const KILL_PROMPT: &str =
-    "強制終了します。ワールドが破損する可能性があります。よろしいですか? (y/n)";
-pub const QUIT_PROMPT: &str = "サーバーが起動中です。停止してから終了しますか? (y/n)";
-pub const NO_SENDER: &str = "コマンドの送信先がありません (このTUIから起動するか、server.properties で enable-rcon=true と rcon.password を設定してください)";
 
 /// バックグラウンドからの結果。
 #[derive(Debug)]

@@ -298,6 +298,168 @@ mod source_tests {
         );
     }
 
+    /// ひらがな・カタカナ・漢字・全角記号。
+    fn japanese(s: &str) -> bool {
+        s.chars().any(|c| {
+            matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff01}'..='\u{ff60}')
+        })
+    }
+
+    #[test]
+    fn every_entry_has_both_languages_and_no_japanese_in_english() {
+        for (id, ja, en) in CATALOG {
+            assert!(!ja.is_empty() && !en.is_empty(), "empty text: {id}");
+            assert!(!japanese(en), "Japanese left in en: {id}: {en}");
+        }
+        for d in crate::keymap::ACTIONS {
+            assert!(!d.en.is_empty() && !japanese(d.en), "action {}", d.name);
+        }
+        for k in crate::server::props::known_keys() {
+            let id = format!("prop.{}", k.key);
+            assert!(INDEX.contains_key(id.as_str()), "missing {id}");
+        }
+    }
+
+    /// Rust のソースから文字列リテラルを (行番号つきで) 取り出す。コメントは飛ばす。
+    fn literals(src: &str) -> Vec<(usize, String)> {
+        let c: Vec<char> = src.chars().collect();
+        let at = |i: usize| c.get(i).copied().unwrap_or('\0');
+        let (mut i, mut line, mut out) = (0, 1, Vec::new());
+        while i < c.len() {
+            match c[i] {
+                '\n' => line += 1,
+                '/' if at(i + 1) == '/' => {
+                    while i < c.len() && c[i] != '\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                '/' if at(i + 1) == '*' => {
+                    i += 2;
+                    while i < c.len() && !(c[i] == '*' && at(i + 1) == '/') {
+                        line += usize::from(c[i] == '\n');
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                // 文字リテラル ('"' を文字列の始まりにしない)
+                '\'' if at(i + 1) == '\\' => {
+                    i += 3;
+                    while i < c.len() && c[i] != '\'' {
+                        i += 1;
+                    }
+                }
+                '\'' if at(i + 2) == '\'' => {
+                    if japanese(&at(i + 1).to_string()) {
+                        out.push((line, at(i + 1).to_string()));
+                    }
+                    i += 2;
+                }
+                'r' if (at(i + 1) == '"' || at(i + 1) == '#')
+                    && !(i > 0
+                        && c[i - 1] != 'b'
+                        && (c[i - 1].is_alphanumeric() || c[i - 1] == '_')) =>
+                {
+                    let hashes = c[i + 1..].iter().take_while(|&&x| x == '#').count();
+                    let mut j = i + 1 + hashes;
+                    if at(j) == '"' {
+                        j += 1;
+                        let (start, first) = (j, line);
+                        while j < c.len()
+                            && !(c[j] == '"' && (1..=hashes).all(|k| at(j + k) == '#'))
+                        {
+                            line += usize::from(c[j] == '\n');
+                            j += 1;
+                        }
+                        out.push((first, c[start..j.min(c.len())].iter().collect()));
+                        i = j + hashes;
+                    }
+                }
+                '"' => {
+                    let (start, first) = (i + 1, line);
+                    i += 1;
+                    while i < c.len() && c[i] != '"' {
+                        if c[i] == '\\' {
+                            i += 1;
+                        }
+                        line += usize::from(at(i) == '\n');
+                        i += 1;
+                    }
+                    out.push((first, c[start..i.min(c.len())].iter().collect()));
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out
+    }
+
+    #[test]
+    fn literal_scanner_skips_comments() {
+        let src =
+            "// \"あ\"\n/* \"い\" */ let q = '\"'; let a = \"x//y\"; let b = r#\"う\"#; // え";
+        let got: Vec<String> = literals(src).into_iter().map(|(_, s)| s).collect();
+        assert_eq!(got, ["x//y", "う"]);
+    }
+
+    /// 画面に出る日本語はカタログに置く。テスト以外のソースに直書きがあれば落ちる。
+    #[test]
+    fn no_japanese_literals_outside_the_catalog() {
+        // アドオンのひな形 (利用者が書き換える Lua) だけは日本語のまま
+        const TEMPLATE: &[&str] = &["-- @NAME@", "-- イベント: 参加", "-- タブ"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root.clone()];
+        let mut bad = Vec::new();
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                let rel = p
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if !rel.ends_with(".rs") || rel == "i18n/catalog.rs" {
+                    continue;
+                }
+                let s = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+                let code = s.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+                for (line, text) in literals(code) {
+                    let allowed = match rel.as_str() {
+                        // キー操作の説明は日英の表そのもの
+                        "keymap.rs" => crate::keymap::ACTIONS.iter().any(|d| d.ja == text),
+                        "i18n.rs" => BUILTIN_LANGS.iter().any(|(_, n)| *n == text),
+                        "addon/mod.rs" => TEMPLATE.iter().any(|t| text.contains(t)),
+                        _ => false,
+                    };
+                    if japanese(&text) && !allowed {
+                        bad.push(format!("src/{rel}:{line}: {text}"));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "Japanese literals:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn builtin_aliases() {
+        for (name, want) in [
+            ("ja", "ja"),
+            ("JA_jp.UTF-8", "ja"),
+            ("en_US", "en"),
+            ("en-GB", "en"),
+            ("En", "en"),
+        ] {
+            assert_eq!(builtin_alias(name), Some(want), "{name}");
+        }
+        for name in ["", "C", "fr", "english", "en-pirate", "jaa"] {
+            assert_eq!(builtin_alias(name), None, "{name}");
+        }
+    }
+
     #[test]
     fn catalog_ids_are_unique() {
         let mut seen = std::collections::HashSet::new();

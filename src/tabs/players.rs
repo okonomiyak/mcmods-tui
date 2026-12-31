@@ -14,8 +14,6 @@ use crate::server::players::{
     offline_uuid, op_permission_level, prop_bool, usercache_lookup, valid_player_name,
 };
 
-pub const RUNNING_PROMPT: &str = "サーバー起動中: コンソール / RCON が使えるときは変更をコマンドとして送ります。このファイル書き込みは送信手段がないときの代替で、サーバーが変更を上書きする可能性があります。続けますか? (y/n)";
-
 #[derive(Debug)]
 pub enum PlayersMsg {
     /// Mojang API の結果: Ok(Some((uuid, 名前))) / Ok(None)=存在しない。

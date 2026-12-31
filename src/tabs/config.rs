@@ -19,9 +19,6 @@ use crate::server::config::{
 };
 use crate::server::{fmt_size, fmt_time};
 
-pub const NO_FOLDERS: &str = "コンフィグフォルダが見つかりません";
-pub const RUNNING_NOTE: &str = "サーバー起動中: 再起動するまで反映されないことがあります";
-
 /// バックグラウンドからの結果。
 #[derive(Debug)]
 pub enum ConfigMsg {

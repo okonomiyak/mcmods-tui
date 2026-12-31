@@ -646,8 +646,11 @@ impl Pane for WorldsTab {
             let mark = if w.main { "* " } else { "  " };
             let room = usize::from(wa.width.saturating_sub(2));
             let full = format!(
-                "{mark}{:<18} 名前:{name:<14} 版:{ver:<10} 最終プレイ:{played:<21} {size}",
+                "{mark}{:<18} {} {} {} {size}",
                 w.dir_name,
+                crate::t!("worlds.row_name", name = format!("{name:<14}")),
+                crate::t!("worlds.row_version", ver = format!("{ver:<10}")),
+                crate::t!("worlds.row_played", played = format!("{played:<21}")),
             );
             // 広いときは今までどおり。狭いときは入る項目だけを並べる
             let line = if room >= 100 {
@@ -655,9 +658,9 @@ impl Pane for WorldsTab {
             } else {
                 let mut line = format!("{mark}{}  {size}", w.dir_name);
                 for extra in [
-                    format!("版:{ver}"),
-                    format!("名前:{name}"),
-                    format!("最終プレイ:{played}"),
+                    crate::t!("worlds.row_version", ver = ver),
+                    crate::t!("worlds.row_name", name = name),
+                    crate::t!("worlds.row_played", played = played),
                 ] {
                     if crate::wrap::width(&line) + crate::wrap::width(&extra) + 2 <= room {
                         line.push_str("  ");

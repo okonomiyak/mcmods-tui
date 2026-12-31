@@ -43,7 +43,7 @@ pub fn strip_html(s: &str) -> String {
                     .to_ascii_lowercase();
                 let closing = tag.starts_with('/');
                 match name.as_str() {
-                    "img" => out.push_str("[画像]"),
+                    "img" => out.push_str(&crate::t!("markdown.image")),
                     "br" | "hr" => out.push('\n'),
                     "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol"
                     | "table" | "tr" | "details" | "summary" | "blockquote"
@@ -88,7 +88,7 @@ fn inline(s: &str, base: Style) -> Vec<(String, Style)> {
             && chars.get(i + 1) == Some(&'[')
             && let Some((_, end)) = link_at(&chars, i + 1)
         {
-            cur.push_str("[画像]");
+            cur.push_str(&crate::t!("markdown.image"));
             i = end;
             continue;
         }

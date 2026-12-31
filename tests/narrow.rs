@@ -17,6 +17,16 @@ fn server() -> tempfile::TempDir {
 
 #[test]
 fn every_tab_renders_at_any_size_with_the_active_tab_visible() {
+    every_tab("ja");
+}
+
+#[test]
+fn every_tab_renders_at_any_size_in_english() {
+    every_tab("en");
+}
+
+fn every_tab(lang: &str) {
+    mcsrv_tui::i18n::install(mcsrv_tui::i18n::Lang::named(lang));
     let d = server();
     let mut sh = server_shell(d.path());
     let sizes = [
@@ -61,13 +71,29 @@ fn every_tab_renders_at_any_size_with_the_active_tab_visible() {
     }
     // 小さすぎる画面でもキーは効く
     sk(&mut sh, "1gt");
-    assert!(render(&mut sh, 29, 7).contains("画面が小さ"));
+    let small = mcsrv_tui::t!("ui.too_small");
+    let head: String = small.chars().take(5).collect();
+    assert!(
+        render(&mut sh, 29, 7)
+            .replace(' ', "")
+            .contains(&head.replace(' ', ""))
+    );
     sk(&mut sh, ":q<CR>");
     assert!(sh.should_quit);
 }
 
 #[test]
 fn prompts_and_columns_fit_narrow_windows() {
+    prompts_and_columns("ja", ["ファイル", "元", "バージョン", "名前"]);
+}
+
+#[test]
+fn prompts_and_columns_fit_narrow_windows_in_english() {
+    prompts_and_columns("en", ["File", "Src", "Version", "Name"]);
+}
+
+fn prompts_and_columns(lang: &str, [file, source, version, name]: [&str; 4]) {
+    mcsrv_tui::i18n::install(mcsrv_tui::i18n::Lang::named(lang));
     let d = server();
     let jar = mcsrv_tui::mods::scan_dir(&d.path().join("mods")).unwrap();
     assert!(jar.is_empty());
@@ -75,12 +101,12 @@ fn prompts_and_columns_fit_narrow_windows() {
     let mut sh = server_shell(d.path());
     sk(&mut sh, "2gt");
     let wide = render(&mut sh, 120, 20);
-    assert!(wide.contains("ファイル") && wide.contains("元") && wide.contains("バージョン"));
-    let narrow = render(&mut sh, 40, 14);
     assert!(
-        narrow.contains("名前") && !narrow.contains("ファイル"),
-        "{narrow}"
+        wide.contains(file) && wide.contains(source) && wide.contains(version),
+        "{wide}"
     );
+    let narrow = render(&mut sh, 40, 14);
+    assert!(narrow.contains(name) && !narrow.contains(file), "{narrow}");
     // 長いメッセージは … で切り、全文は :messages で読める
     assert!(narrow.contains('…'), "{narrow}");
     sk(&mut sh, ":messages<CR>");

@@ -164,20 +164,20 @@ pub async fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Dynamic
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("通信エラー: {e}"))?;
+        .map_err(|e| crate::t!("icon.network", e = e))?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
     }
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
     if bytes.len() as u64 > MAX_ICON_BYTES {
-        return Err("アイコンが大きすぎます".into());
+        return Err(crate::t!("icon.too_large"));
     }
     let raw = bytes.clone();
     let img = tokio::task::spawn_blocking(move || decode(&raw))
         .await
         .ok()
         .flatten()
-        .ok_or_else(|| "画像として読み込めません".to_string())?;
+        .ok_or_else(|| crate::t!("icon.bad_image"))?;
     if let Some(p) = cached {
         // 書き込みに失敗してもキャッシュされないだけ
         if let Some(dir) = p.parent()

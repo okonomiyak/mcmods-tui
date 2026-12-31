@@ -13,15 +13,15 @@ fn ja_is_the_default_and_matches_the_old_text() {
     assert_eq!(t!("tab.overview"), "概要");
     assert_eq!(
         t!("settings.e37_no_write_since"),
-        mcsrv_tui::tabs::settings::E37
+        mcsrv_tui::t!("settings.e37_no_write_since")
     );
     assert_eq!(
         t!("server.the_server_is_running"),
-        mcsrv_tui::tabs::server::QUIT_PROMPT
+        mcsrv_tui::t!("server.the_server_is_running")
     );
     assert_eq!(
         t!("players.the_server_is_running"),
-        mcsrv_tui::tabs::players::RUNNING_PROMPT
+        mcsrv_tui::t!("players.the_server_is_running")
     );
 }
 

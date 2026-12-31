@@ -980,7 +980,7 @@ pub fn list_actions_text() -> String {
                 "  {:<24} {:<22} {}\n",
                 d.name,
                 d.keys.join(" "),
-                d.ja
+                crate::i18n::action_desc(d)
             ));
         }
     }

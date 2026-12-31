@@ -9,6 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{Shell, ShellEffect};
 use crate::app::Mode;
+use crate::keymap::Keymap;
 use crate::keymap::{
     ACTIONS, Key, Step, Target, action_def, canon_keys, display_seq, notation_seq,
 };
@@ -366,40 +367,15 @@ impl Shell {
         out.extend(addon_help);
         out.push(String::new());
         // 有効なキー割り当て
-        let mut seen: Vec<&str> = Vec::new();
-        let mut last_ctx = "";
-        for d in ACTIONS {
-            if !chain.contains(&d.ctx) || seen.contains(&d.name) || d.name.starts_with("tab.") {
-                continue;
-            }
-            let b = km.bindings(&chain, d.name);
-            if b.is_empty() {
-                continue;
-            }
-            seen.push(d.name);
-            if d.ctx != last_ctx {
-                last_ctx = d.ctx;
-                out.push(crate::i18n::tr(&format!("ctx.{}", d.ctx)));
-            }
-            let ks = b
-                .iter()
-                .map(|s| display_seq(s))
-                .collect::<Vec<_>>()
-                .join(" / ");
-            out.push(format!("  {ks:<27} {}", crate::i18n::action_desc(d)));
-        }
-        out.push(String::new());
+        out.extend(key_lines(km, &chain));
         // タブごとの補足 (コマンドなど)
         match id {
             TabId::Mods | TabId::Plugins => {
-                out.push(
-                    if id == TabId::Mods {
-                        "MOD"
-                    } else {
-                        "プラグイン"
-                    }
-                    .into(),
-                );
+                out.push(if id == TabId::Mods {
+                    "MOD".into()
+                } else {
+                    crate::t!("help.plugins_heading")
+                });
                 out.extend((0..MODS_NOTES).map(|n| crate::i18n::tr(&format!("help.mods.{n}"))));
             }
             _ => {
@@ -495,6 +471,52 @@ impl Shell {
 fn or_dash(s: String) -> String {
     if s.is_empty() { "-".into() } else { s }
 }
+
+/// 文脈の並びで有効なキー割り当ての一覧。
+fn key_lines(km: &Keymap, chain: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut last_ctx = "";
+    for d in ACTIONS {
+        if !chain.contains(&d.ctx) || seen.contains(&d.name) || d.name.starts_with("tab.") {
+            continue;
+        }
+        let b = km.bindings(chain, d.name);
+        if b.is_empty() {
+            continue;
+        }
+        seen.push(d.name);
+        if d.ctx != last_ctx {
+            last_ctx = d.ctx;
+            out.push(crate::i18n::tr(&format!("ctx.{}", d.ctx)));
+        }
+        let ks = b
+            .iter()
+            .map(|s| display_seq(s))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        out.push(format!("  {ks:<27} {}", crate::i18n::action_desc(d)));
+    }
+    out
+}
+
+/// 一覧を単体で描くとき (`ui::draw`) の既定のヘルプ。
+pub(crate) fn default_mods_help() -> Vec<String> {
+    let mut out = key_lines(&Keymap::defaults(), MODS_CHAIN);
+    out.push(String::new());
+    out.push(crate::t!("help.close"));
+    out
+}
+
+/// 同じく既定のヒント。
+pub(crate) fn default_mods_hint() -> String {
+    let km = Keymap::defaults();
+    expand_template(&crate::t!("hint.mods"), |name, n| {
+        km.hint_keys(MODS_CHAIN, name, n)
+    })
+}
+
+const MODS_CHAIN: &[&str] = &["mods", "normal", "global"];
 
 /// `{k:name}` / `{k1:name}` を展開する。キーが無いときは続く `:ラベル` も取り除く。
 pub fn expand_template(tpl: &str, keys: impl Fn(&str, usize) -> String) -> String {
