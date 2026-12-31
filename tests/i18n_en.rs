@@ -145,6 +145,13 @@ fn lang_command_applies_at_once_and_is_remembered() {
     assert_eq!(current(), "en");
     assert_eq!(msg(&sh), "Language set to English");
     assert!(render(&mut sh, 80, 24).contains("Overview"));
+    // 出たままの状態表示も訳し直す
+    sk(&mut sh, ":lang ja<CR>");
+    sh.mods.progress = t!("app.update_finished");
+    let japanese = sh.mods.progress.clone();
+    sk(&mut sh, ":lang en<CR>");
+    assert_ne!(sh.mods.progress, japanese);
+    assert_eq!(sh.mods.progress, t!("app.update_finished"));
     // init.lua には書かない
     assert_eq!(
         std::fs::read_to_string(state.path().join("init.lua")).unwrap(),

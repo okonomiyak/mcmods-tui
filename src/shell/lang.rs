@@ -103,6 +103,20 @@ impl Shell {
             self.set_message(crate::t!("lang.unknown", name = name), true);
             return;
         };
+        // 出たままになる状態表示は、切り替え後に訳し直す
+        const LASTING: &[&str] = &[
+            "app.offline_not_checking",
+            "app.check_complete",
+            "app.update_finished",
+            "status.checked",
+        ];
+        let shown = |app: &crate::app::App| {
+            LASTING
+                .iter()
+                .find(|id| i18n::tr(id) == app.progress)
+                .copied()
+        };
+        let progress = [shown(&self.mods), shown(&self.plugins)];
         self.lang.session = Some(code.clone());
         let mut lang = match &self.lua {
             Some(host) => host.shared.borrow().lang.clone(),
@@ -115,6 +129,14 @@ impl Shell {
         i18n::install(lang.clone());
         if self.lang_global {
             i18n::install_global(lang);
+        }
+        for (app, id) in [&mut self.mods, &mut self.plugins]
+            .into_iter()
+            .zip(progress)
+        {
+            if let Some(id) = id {
+                app.progress = i18n::tr(id);
+            }
         }
         let label = BUILTIN_LANGS
             .iter()
