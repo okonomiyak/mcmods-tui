@@ -42,13 +42,14 @@ impl UpdateStatus {
     /// 表の「更新」列に出す文字列。
     pub fn label(&self) -> String {
         match self {
-            UpdateStatus::Pending => "照合中…".to_string(),
-            UpdateStatus::UpToDate(_) => "最新".to_string(),
+            UpdateStatus::Pending => crate::t!("status.pending"),
+            UpdateStatus::UpToDate(_) => crate::t!("status.latest"),
             UpdateStatus::Available { latest, .. } => format!("⬆ {latest}"),
-            UpdateStatus::NoTarget(_) => "対応版なし".to_string(),
-            UpdateStatus::NotFound => "見つからず".to_string(),
-            UpdateStatus::Skipped(r) => r.clone(),
-            UpdateStatus::Error(_) => "エラー".to_string(),
+            UpdateStatus::NoTarget(_) => crate::t!("status.no_target"),
+            UpdateStatus::NotFound => crate::t!("status.not_found"),
+            // 理由はカタログの ID で持つ ("-" はそのまま出る)
+            UpdateStatus::Skipped(r) => crate::i18n::tr(r),
+            UpdateStatus::Error(_) => crate::t!("status.error"),
         }
     }
 
@@ -288,7 +289,7 @@ pub async fn run_check(
     }
 
     // 1. Modrinth で識別
-    emit(CheckMsg::Progress("Modrinth 照合中…".into()));
+    emit(CheckMsg::Progress(crate::t!("status.checking_modrinth")));
     let mr = modrinth::ModrinthClient::new(&cfg.modrinth_base);
     let hashes: Vec<String> = items.iter().map(|i| i.sha1.clone()).collect();
     let mut identified: HashMap<String, modrinth::Version> = HashMap::new();
@@ -396,15 +397,15 @@ pub async fn run_check(
         match cfg.curseforge_key.as_deref() {
             None => {
                 let st = match &mr_error {
-                    Some(e) => UpdateStatus::Error(format!("{e} (CurseForge キー未設定)")),
-                    None => UpdateStatus::Skipped("CFキー未設定".into()),
+                    Some(e) => UpdateStatus::Error(crate::t!("status.error_no_cf_key", e = e)),
+                    None => UpdateStatus::Skipped("status.no_cf_key".into()),
                 };
                 for i in remaining.drain(..) {
                     emit(CheckMsg::Status(i.sha1.clone(), st.clone()));
                 }
             }
             Some(key) => {
-                emit(CheckMsg::Progress("CurseForge 照合中…".into()));
+                emit(CheckMsg::Progress(crate::t!("status.checking_curseforge")));
                 let cf = curseforge::CurseForgeClient::new(&cfg.curseforge_base, key);
                 let mut out = HashMap::new();
                 let mut cf_infos = HashMap::new();
@@ -443,7 +444,7 @@ pub async fn run_check(
             }
         }
     }
-    emit(CheckMsg::Progress("照合完了".into()));
+    emit(CheckMsg::Progress(crate::t!("status.checked")));
     emit(CheckMsg::Done);
 }
 
@@ -458,9 +459,9 @@ async fn modrinth_latest(
 ) {
     let (Some(mc), Some(loader)) = (mc, loader) else {
         let why = if mc.is_none() {
-            "MCバージョン不明"
+            "status.no_mc"
         } else {
-            "ローダー不明"
+            "status.no_loader"
         };
         for h in found {
             out.insert(h.clone(), UpdateStatus::Skipped(why.into()));
@@ -709,8 +710,8 @@ mod pipeline_tests {
             }
         );
         assert_eq!(st["bbb"], UpdateStatus::UpToDate(Source::Modrinth));
-        assert_eq!(st["ccc"], UpdateStatus::Skipped("CFキー未設定".into()));
-        assert_eq!(st["ddd"], UpdateStatus::Skipped("CFキー未設定".into()));
+        assert_eq!(st["ccc"], UpdateStatus::Skipped("status.no_cf_key".into()));
+        assert_eq!(st["ddd"], UpdateStatus::Skipped("status.no_cf_key".into()));
         assert!(msgs.contains(&CheckMsg::Detected {
             mc: Some("1.20.1".into()),
             loader: Some(Loader::Fabric)
@@ -903,7 +904,7 @@ mod pipeline_tests {
         cfg.modrinth_base = mr.base.clone();
         let st = statuses(&collect(&cfg, items()[..2].to_vec()).await);
         assert!(matches!(&st["aaa"], UpdateStatus::Error(m) if m.contains("503")));
-        assert_eq!(st["bbb"], UpdateStatus::Skipped("CFキー未設定".into()));
+        assert_eq!(st["bbb"], UpdateStatus::Skipped("status.no_cf_key".into()));
     }
 
     #[tokio::test]
@@ -920,6 +921,6 @@ mod pipeline_tests {
         cfg.curseforge_key = None;
         cfg.modrinth_base = mr.base.clone();
         let st = statuses(&collect(&cfg, items()[..1].to_vec()).await);
-        assert_eq!(st["aaa"], UpdateStatus::Skipped("MCバージョン不明".into()));
+        assert_eq!(st["aaa"], UpdateStatus::Skipped("status.no_mc".into()));
     }
 }

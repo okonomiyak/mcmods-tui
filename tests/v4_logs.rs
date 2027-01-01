@@ -145,9 +145,10 @@ fn load_reads_lines_and_handles_crlf_and_invalid_utf8() {
     )
     .unwrap();
     let l = load(&p).unwrap();
-    // a trailing line without a newline is still being written: it is held back
+    // a trailing line without a newline is shown too
     let t: Vec<_> = l.lines.iter().map(|l| l.text.as_str()).collect();
-    assert_eq!(t.len(), 2);
+    assert_eq!(t.len(), 3);
+    assert_eq!(t[2], "last without newline");
     assert_eq!(t[0], "[10:00:00] [main/INFO]: one");
     assert!(t[1].starts_with("[10:00:01] [main/WARN]: caf"));
     assert_eq!(l.lines[1].level, Level::Warn);
@@ -297,16 +298,32 @@ fn poll_detects_append_partial_lines_truncation_and_rotation() {
     let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
     f.write_all(b"[10:00:01] [main/WARN]: b\n[10:00:02] [main/ERR")
         .unwrap();
-    let Poll::Appended { state, lines } = poll(&st) else {
+    let Poll::Appended {
+        state,
+        lines,
+        replace,
+    } = poll(&st)
+    else {
         panic!("append")
     };
-    assert_eq!(lines.len(), 1);
+    assert!(!replace);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        lines[1].text, "[10:00:02] [main/ERR",
+        "unfinished line is shown"
+    );
     assert_eq!(lines[0].level, Level::Warn);
     // finish the partial line
     f.write_all(b"OR]: c\n\tat x\n").unwrap();
-    let Poll::Appended { state, lines } = poll(&state) else {
+    let Poll::Appended {
+        state,
+        lines,
+        replace,
+    } = poll(&state)
+    else {
         panic!("append 2")
     };
+    assert!(replace, "it replaces the unfinished line");
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, "[10:00:02] [main/ERROR]: c");
     assert_eq!(lines[0].level, Level::Error);
@@ -600,6 +617,7 @@ fn movement_keys() {
 fn long_lines_scroll_horizontally() {
     let long = format!("[10:00:00] [main/INFO]: {}END", "x".repeat(200));
     let (_d, mut sh) = log_shell(&format!("{long}\n"));
+    sk(&mut sh, ":set nowrap<CR>");
     let s = render(&mut sh, 60, 8);
     assert!(!s.contains("END"), "cut off at the window edge");
     sk(&mut sh, "zl");
@@ -706,7 +724,77 @@ fn stale_log_results_are_dropped() {
 #[test]
 fn control_characters_in_logs_do_not_break_rendering() {
     let (_d, mut sh) = log_shell("[10:00:00] [main/INFO]: \u{1b}[31mred\u{1b}[0m\ttab\u{7}bell\n");
-    let s = render(&mut sh, 80, 6);
+    let s = render(&mut sh, 80, 8);
     assert!(!s.contains('\u{1b}'));
     assert!(s.contains("red"));
+}
+
+#[test]
+fn unterminated_last_line_is_shown_and_completed_once() {
+    let (d, mut sh) = log_shell("[10:00:00] [main/INFO]: a\n[10:00:01] [main/WARN]: half");
+    assert_eq!(sh.logs.visible_len(), 2);
+    assert!(render(&mut sh, 80, 20).contains("half"));
+    sk(&mut sh, "f");
+    assert_eq!(sh.logs.visible_len(), 1, "filtered once");
+    for (add, total) in [
+        (" way", 2),
+        (" done\n", 2),
+        ("[10:00:02] [main/WARN]: next", 3),
+    ] {
+        append(&d, add);
+        tick(&mut sh);
+        assert_eq!(sh.logs.lines.len(), total, "after {add:?}");
+        assert_eq!(sh.logs.visible_len(), total - 1);
+    }
+    assert_eq!(
+        sh.logs.lines[1].text,
+        "[10:00:01] [main/WARN]: half way done"
+    );
+    sk(&mut sh, "/half<CR>");
+    assert_eq!(sh.logs.cursor, 0);
+}
+
+#[test]
+fn long_lines_wrap_and_can_be_read_to_the_end() {
+    let long = format!(
+        "[10:00:00] [main/INFO]: {}END",
+        "長い日本語の行。".repeat(60)
+    );
+    let (_d, mut sh) = log_shell(&format!("{long}\n[10:00:01] [main/INFO]: short\n"));
+    let screen = render(&mut sh, 40, 14);
+    // 追従中は最後の行と、その上の長い行の末尾が見える
+    assert!(
+        screen.contains("short") && screen.contains("END"),
+        "{screen}"
+    );
+    // k で長い行の末尾、さらに k で先頭へ
+    sk(&mut sh, "k");
+    assert!(render(&mut sh, 40, 14).contains("END"));
+    assert!(!sh.logs.following);
+    for _ in 0..80 {
+        sk(&mut sh, "k");
+        render(&mut sh, 40, 14);
+    }
+    let screen = render(&mut sh, 40, 14);
+    assert!(screen.contains("[10:00:00]"), "{screen}");
+    assert_eq!(sh.logs.cursor, 0);
+    // j で中を進んでから次の行へ
+    for _ in 0..80 {
+        sk(&mut sh, "j");
+        render(&mut sh, 40, 14);
+        if sh.logs.cursor == 1 {
+            break;
+        }
+    }
+    assert_eq!(sh.logs.cursor, 1);
+    // 折り返さない表示では切れて、横へ送れる
+    sk(&mut sh, "wk");
+    assert!(sh.logs.nowrap);
+    assert!(!render(&mut sh, 40, 14).contains("END"));
+    sk(&mut sh, "zl");
+    assert!(sh.logs.xoff > 0);
+    sk(&mut sh, ":set wrap<CR>");
+    assert!(!sh.logs.nowrap && sh.logs.xoff == 0);
+    sk(&mut sh, "G");
+    assert!(sh.logs.following);
 }

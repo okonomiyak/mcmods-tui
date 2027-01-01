@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use sha1::{Digest, Sha1};
 
+use crate::fsname::safe_segment;
+
 use super::{ENTRY, MANIFEST, Manifest, discover, parse_manifest, sanitize, valid_name};
 
 pub const CODELOAD: &str = "https://codeload.github.com";
@@ -198,36 +200,6 @@ pub fn parse_source(input: &str, local: bool) -> Result<Source, String> {
         path: sub.join("/"),
         git_ref,
     })
-}
-
-/// どの OS でも安全なファイル名か。
-fn safe_segment(s: &str) -> bool {
-    if s.is_empty()
-        || s.len() > 200
-        || s == "."
-        || s == ".."
-        || s.ends_with(['.', ' '])
-        || s.chars()
-            .any(|c| c.is_control() || "<>:\"|?*\\/".contains(c))
-    {
-        return false;
-    }
-    let stem = s
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    let numbered = |p: &str| {
-        stem.strip_prefix(p).is_some_and(|n| {
-            n.chars().count() == 1 && n.chars().all(|c| "0123456789¹²³".contains(c))
-        })
-    };
-    !(matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || numbered("COM")
-        || numbered("LPT"))
 }
 
 /// 大文字小文字を区別しないと重なる名前 (ファイルとフォルダの衝突も含む) を調べる。

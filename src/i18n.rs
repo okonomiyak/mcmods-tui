@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 
 use crate::keymap::ActionDef;
 
@@ -56,17 +56,61 @@ impl Lang {
         builtin(id, false).map(str::to_string)
     }
 
-    pub fn is_known_lang(&self, name: &str) -> bool {
-        matches!(name, "ja" | "en") || self.custom.contains_key(name)
+    /// 指定された名前を言語名にする。自作言語はそのまま、内蔵は別名も受ける。
+    pub fn resolve(&self, name: &str) -> Option<String> {
+        if self.custom.contains_key(name) {
+            return Some(name.to_string());
+        }
+        builtin_alias(name).map(str::to_string)
     }
 }
 
+/// `en_US`・`ja_JP.UTF-8` などを内蔵言語の名前にする (大文字小文字は問わない)。
+pub fn builtin_alias(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.split(['.', '@']).next().unwrap_or_default();
+    let (lang, region) = match base.split_once(['-', '_']) {
+        Some((l, r)) => (l, Some(r)),
+        None => (base, None),
+    };
+    let region_ok = region.is_none_or(|r| {
+        (r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))
+            || (r.len() == 3 && r.bytes().all(|b| b.is_ascii_digit()))
+    });
+    BUILTIN_LANGS
+        .iter()
+        .map(|(code, _)| *code)
+        .find(|c| *c == lang && region_ok)
+}
+
+/// 選んだ言語を覚えておくファイル (状態フォルダの中)。
+const SAVED_FILE: &str = "lang";
+
+/// `:lang` で選んだ言語を読む。
+pub fn load_saved(state_dir: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(state_dir.join(SAVED_FILE)).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// `:lang` で選んだ言語を覚える。
+pub fn save(state_dir: &std::path::Path, name: &str) -> std::io::Result<()> {
+    crate::addon::write_atomic(&state_dir.join(SAVED_FILE), name.as_bytes())
+}
+
+static INDEX: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
+    CATALOG
+        .iter()
+        .map(|(id, ja, en)| (*id, (*ja, *en)))
+        .collect()
+});
+
 fn builtin(id: &str, en: bool) -> Option<&'static str> {
-    let e = CATALOG.iter().find(|(i, _, _)| *i == id)?;
+    let &(ja, english) = INDEX.get(id)?;
     if en {
-        (!e.2.is_empty()).then_some(e.2)
+        (!english.is_empty()).then_some(english)
     } else {
-        Some(e.1)
+        Some(ja)
     }
 }
 
@@ -162,8 +206,8 @@ pub fn action_desc(d: &ActionDef) -> String {
     }
 }
 
-/// ビルトイン言語の名前。
-pub const BUILTIN_LANGS: &[&str] = &["ja", "en"];
+/// 内蔵言語の名前と、その言語での呼び名。
+pub const BUILTIN_LANGS: &[(&str, &str)] = &[("ja", "日本語"), ("en", "English")];
 
 #[cfg(test)]
 mod tests {
@@ -252,6 +296,168 @@ mod source_tests {
             missing.is_empty(),
             "ids missing from the catalog: {missing:?}"
         );
+    }
+
+    /// ひらがな・カタカナ・漢字・全角記号。
+    fn japanese(s: &str) -> bool {
+        s.chars().any(|c| {
+            matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff01}'..='\u{ff60}')
+        })
+    }
+
+    #[test]
+    fn every_entry_has_both_languages_and_no_japanese_in_english() {
+        for (id, ja, en) in CATALOG {
+            assert!(!ja.is_empty() && !en.is_empty(), "empty text: {id}");
+            assert!(!japanese(en), "Japanese left in en: {id}: {en}");
+        }
+        for d in crate::keymap::ACTIONS {
+            assert!(!d.en.is_empty() && !japanese(d.en), "action {}", d.name);
+        }
+        for k in crate::server::props::known_keys() {
+            let id = format!("prop.{}", k.key);
+            assert!(INDEX.contains_key(id.as_str()), "missing {id}");
+        }
+    }
+
+    /// Rust のソースから文字列リテラルを (行番号つきで) 取り出す。コメントは飛ばす。
+    fn literals(src: &str) -> Vec<(usize, String)> {
+        let c: Vec<char> = src.chars().collect();
+        let at = |i: usize| c.get(i).copied().unwrap_or('\0');
+        let (mut i, mut line, mut out) = (0, 1, Vec::new());
+        while i < c.len() {
+            match c[i] {
+                '\n' => line += 1,
+                '/' if at(i + 1) == '/' => {
+                    while i < c.len() && c[i] != '\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                '/' if at(i + 1) == '*' => {
+                    i += 2;
+                    while i < c.len() && !(c[i] == '*' && at(i + 1) == '/') {
+                        line += usize::from(c[i] == '\n');
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                // 文字リテラル ('"' を文字列の始まりにしない)
+                '\'' if at(i + 1) == '\\' => {
+                    i += 3;
+                    while i < c.len() && c[i] != '\'' {
+                        i += 1;
+                    }
+                }
+                '\'' if at(i + 2) == '\'' => {
+                    if japanese(&at(i + 1).to_string()) {
+                        out.push((line, at(i + 1).to_string()));
+                    }
+                    i += 2;
+                }
+                'r' if (at(i + 1) == '"' || at(i + 1) == '#')
+                    && !(i > 0
+                        && c[i - 1] != 'b'
+                        && (c[i - 1].is_alphanumeric() || c[i - 1] == '_')) =>
+                {
+                    let hashes = c[i + 1..].iter().take_while(|&&x| x == '#').count();
+                    let mut j = i + 1 + hashes;
+                    if at(j) == '"' {
+                        j += 1;
+                        let (start, first) = (j, line);
+                        while j < c.len()
+                            && !(c[j] == '"' && (1..=hashes).all(|k| at(j + k) == '#'))
+                        {
+                            line += usize::from(c[j] == '\n');
+                            j += 1;
+                        }
+                        out.push((first, c[start..j.min(c.len())].iter().collect()));
+                        i = j + hashes;
+                    }
+                }
+                '"' => {
+                    let (start, first) = (i + 1, line);
+                    i += 1;
+                    while i < c.len() && c[i] != '"' {
+                        if c[i] == '\\' {
+                            i += 1;
+                        }
+                        line += usize::from(at(i) == '\n');
+                        i += 1;
+                    }
+                    out.push((first, c[start..i.min(c.len())].iter().collect()));
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out
+    }
+
+    #[test]
+    fn literal_scanner_skips_comments() {
+        let src =
+            "// \"あ\"\n/* \"い\" */ let q = '\"'; let a = \"x//y\"; let b = r#\"う\"#; // え";
+        let got: Vec<String> = literals(src).into_iter().map(|(_, s)| s).collect();
+        assert_eq!(got, ["x//y", "う"]);
+    }
+
+    /// 画面に出る日本語はカタログに置く。テスト以外のソースに直書きがあれば落ちる。
+    #[test]
+    fn no_japanese_literals_outside_the_catalog() {
+        // アドオンのひな形 (利用者が書き換える Lua) だけは日本語のまま
+        const TEMPLATE: &[&str] = &["-- @NAME@", "-- イベント: 参加", "-- タブ"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root.clone()];
+        let mut bad = Vec::new();
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                let rel = p
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if !rel.ends_with(".rs") || rel == "i18n/catalog.rs" {
+                    continue;
+                }
+                let s = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+                let code = s.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+                for (line, text) in literals(code) {
+                    let allowed = match rel.as_str() {
+                        // キー操作の説明は日英の表そのもの
+                        "keymap.rs" => crate::keymap::ACTIONS.iter().any(|d| d.ja == text),
+                        "i18n.rs" => BUILTIN_LANGS.iter().any(|(_, n)| *n == text),
+                        "addon/mod.rs" => TEMPLATE.iter().any(|t| text.contains(t)),
+                        _ => false,
+                    };
+                    if japanese(&text) && !allowed {
+                        bad.push(format!("src/{rel}:{line}: {text}"));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "Japanese literals:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn builtin_aliases() {
+        for (name, want) in [
+            ("ja", "ja"),
+            ("JA_jp.UTF-8", "ja"),
+            ("en_US", "en"),
+            ("en-GB", "en"),
+            ("En", "en"),
+        ] {
+            assert_eq!(builtin_alias(name), Some(want), "{name}");
+        }
+        for name in ["", "C", "fr", "english", "en-pirate", "jaa"] {
+            assert_eq!(builtin_alias(name), None, "{name}");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{Shell, ShellEffect};
 use crate::app::Mode;
+use crate::keymap::Keymap;
 use crate::keymap::{
     ACTIONS, Key, Step, Target, action_def, canon_keys, display_seq, notation_seq,
 };
@@ -36,7 +37,12 @@ pub enum PopupKind {
 
 const MODS_NOTES: usize = 12;
 
-const GLOBAL_COMMANDS: &[&str] = &["help.cmd_tab", "help.cmd_keymaps", "help.cmd_quit"];
+const GLOBAL_COMMANDS: &[&str] = &[
+    "help.cmd_tab",
+    "help.cmd_keymaps",
+    "help.cmd_wget",
+    "help.cmd_quit",
+];
 
 impl Shell {
     // ---------- 文脈 ----------
@@ -106,6 +112,10 @@ impl Shell {
     }
 
     pub(super) fn dispatch_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
+        // 画面に何も出ていないときは、確認に「はい」と答えさせない
+        if self.too_small && matches!(key.code, KeyCode::Char('y' | 'Y')) {
+            return Vec::new();
+        }
         if self.quit_confirm {
             return self.quit_confirm_key(key);
         }
@@ -202,13 +212,18 @@ impl Shell {
         let Some(p) = self.popup.as_mut() else {
             return;
         };
-        let last = p.lines.len().saturating_sub(1);
+        // 上限は描くときに折り返した行数で直す
+        let last = usize::MAX;
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down if !ctrl => p.scroll = (p.scroll + 1).min(last),
+            KeyCode::Char('j') | KeyCode::Down if !ctrl => {
+                p.scroll = p.scroll.saturating_add(1).min(last)
+            }
             KeyCode::Char('k') | KeyCode::Up if !ctrl => p.scroll = p.scroll.saturating_sub(1),
-            KeyCode::Char('d') if ctrl => p.scroll = (p.scroll + 10).min(last),
+            KeyCode::Char('d') if ctrl => p.scroll = p.scroll.saturating_add(10).min(last),
             KeyCode::Char('u') if ctrl => p.scroll = p.scroll.saturating_sub(10),
-            KeyCode::Char('f') | KeyCode::PageDown => p.scroll = (p.scroll + 20).min(last),
+            KeyCode::Char('f') | KeyCode::PageDown => {
+                p.scroll = p.scroll.saturating_add(20).min(last)
+            }
             KeyCode::Char('b') | KeyCode::PageUp => p.scroll = p.scroll.saturating_sub(20),
             KeyCode::Char('G') | KeyCode::End => p.scroll = last,
             KeyCode::Char('g') | KeyCode::Home => p.scroll = 0,
@@ -347,44 +362,20 @@ impl Shell {
             crate::t!("help.help")
         ));
         out.extend(GLOBAL_COMMANDS.iter().map(|id| crate::i18n::tr(id)));
+        out.push(crate::t!("help.cmd_lang"));
         out.push(crate::t!("help.cmd_addons"));
         out.extend(addon_help);
         out.push(String::new());
         // 有効なキー割り当て
-        let mut seen: Vec<&str> = Vec::new();
-        let mut last_ctx = "";
-        for d in ACTIONS {
-            if !chain.contains(&d.ctx) || seen.contains(&d.name) || d.name.starts_with("tab.") {
-                continue;
-            }
-            let b = km.bindings(&chain, d.name);
-            if b.is_empty() {
-                continue;
-            }
-            seen.push(d.name);
-            if d.ctx != last_ctx {
-                last_ctx = d.ctx;
-                out.push(crate::i18n::tr(&format!("ctx.{}", d.ctx)));
-            }
-            let ks = b
-                .iter()
-                .map(|s| display_seq(s))
-                .collect::<Vec<_>>()
-                .join(" / ");
-            out.push(format!("  {ks:<27} {}", crate::i18n::action_desc(d)));
-        }
-        out.push(String::new());
+        out.extend(key_lines(km, &chain));
         // タブごとの補足 (コマンドなど)
         match id {
             TabId::Mods | TabId::Plugins => {
-                out.push(
-                    if id == TabId::Mods {
-                        "MOD"
-                    } else {
-                        "プラグイン"
-                    }
-                    .into(),
-                );
+                out.push(if id == TabId::Mods {
+                    "MOD".into()
+                } else {
+                    crate::t!("help.plugins_heading")
+                });
                 out.extend((0..MODS_NOTES).map(|n| crate::i18n::tr(&format!("help.mods.{n}"))));
             }
             _ => {
@@ -444,10 +435,28 @@ impl Shell {
                 )
             })
             .collect();
+        // 一覧タブで下の行に出る、選択中の項目のエラーや不足している依存
+        let id = self.active_tab();
+        if self.is_list_tab(id)
+            && let Some(e) = self.list_app(id).current_entry()
+        {
+            if let crate::api::UpdateStatus::Error(m) = &e.update {
+                lines.push(format!("{}: {m}", e.name));
+            }
+            if !e.missing_deps.is_empty() {
+                let deps = e.missing_deps.join(", ");
+                lines.push(format!(
+                    "{}: {}",
+                    e.name,
+                    crate::i18n::tr_args("ui.missing_deps_2", &[("0", deps)])
+                ));
+            }
+        }
         if lines.is_empty() {
             lines.push(crate::t!("popup.no_messages"));
         }
-        let scroll = lines.len().saturating_sub(1);
+        // 末尾を見せる (描くときに上限まで戻す)
+        let scroll = usize::MAX;
         self.popup = Some(Popup {
             title: crate::t!("popup.messages"),
             lines,
@@ -462,6 +471,52 @@ impl Shell {
 fn or_dash(s: String) -> String {
     if s.is_empty() { "-".into() } else { s }
 }
+
+/// 文脈の並びで有効なキー割り当ての一覧。
+fn key_lines(km: &Keymap, chain: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut last_ctx = "";
+    for d in ACTIONS {
+        if !chain.contains(&d.ctx) || seen.contains(&d.name) || d.name.starts_with("tab.") {
+            continue;
+        }
+        let b = km.bindings(chain, d.name);
+        if b.is_empty() {
+            continue;
+        }
+        seen.push(d.name);
+        if d.ctx != last_ctx {
+            last_ctx = d.ctx;
+            out.push(crate::i18n::tr(&format!("ctx.{}", d.ctx)));
+        }
+        let ks = b
+            .iter()
+            .map(|s| display_seq(s))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        out.push(format!("  {ks:<27} {}", crate::i18n::action_desc(d)));
+    }
+    out
+}
+
+/// 一覧を単体で描くとき (`ui::draw`) の既定のヘルプ。
+pub(crate) fn default_mods_help() -> Vec<String> {
+    let mut out = key_lines(&Keymap::defaults(), MODS_CHAIN);
+    out.push(String::new());
+    out.push(crate::t!("help.close"));
+    out
+}
+
+/// 同じく既定のヒント。
+pub(crate) fn default_mods_hint() -> String {
+    let km = Keymap::defaults();
+    expand_template(&crate::t!("hint.mods"), |name, n| {
+        km.hint_keys(MODS_CHAIN, name, n)
+    })
+}
+
+const MODS_CHAIN: &[&str] = &["mods", "normal", "global"];
 
 /// `{k:name}` / `{k1:name}` を展開する。キーが無いときは続く `:ラベル` も取り除く。
 pub fn expand_template(tpl: &str, keys: impl Fn(&str, usize) -> String) -> String {

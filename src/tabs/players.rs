@@ -14,8 +14,6 @@ use crate::server::players::{
     offline_uuid, op_permission_level, prop_bool, usercache_lookup, valid_player_name,
 };
 
-pub const RUNNING_PROMPT: &str = "サーバー起動中: コンソール / RCON が使えるときは変更をコマンドとして送ります。このファイル書き込みは送信手段がないときの代替で、サーバーが変更を上書きする可能性があります。続けますか? (y/n)";
-
 #[derive(Debug)]
 pub enum PlayersMsg {
     /// Mojang API の結果: Ok(Some((uuid, 名前))) / Ok(None)=存在しない。
@@ -50,6 +48,8 @@ struct PendingAdd {
 
 #[derive(Debug)]
 pub struct PlayersTab {
+    /// 切り替え欄の左端。
+    tab_scroll: usize,
     pub kind: ListKind,
     pub lists: Vec<Result<PlayerList, String>>,
     cursors: [usize; 4],
@@ -83,6 +83,7 @@ fn idx(k: ListKind) -> usize {
 impl PlayersTab {
     pub fn new() -> Self {
         Self {
+            tab_scroll: 0,
             kind: ListKind::Whitelist,
             lists: Vec::new(),
             cursors: [0; 4],
@@ -377,6 +378,10 @@ fn s(e: &crate::server::players::Entry, k: &str) -> String {
 }
 
 impl Pane for PlayersTab {
+    fn prompting(&self) -> bool {
+        self.confirm.is_some() || self.prompt.is_some()
+    }
+
     fn captures_input(&self) -> bool {
         self.prompt.is_some() || self.confirm.is_some()
     }
@@ -532,24 +537,31 @@ impl Pane for PlayersTab {
     fn draw(&mut self, f: &mut Frame, area: Rect, _ctx: &DrawCtx) {
         let [tabs_a, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
-        let mut spans = Vec::new();
-        for k in ListKind::ALL {
-            let n = self.entries(k).len();
-            let st = if k == self.kind {
-                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-            } else {
-                Style::new().fg(Color::DarkGray)
-            };
-            spans.push(Span::styled(format!(" {} ({n}) ", k.label()), st));
-            spans.push(Span::raw(" "));
+        let labels: Vec<(String, String)> = ListKind::ALL
+            .iter()
+            .enumerate()
+            .map(|(n, &k)| {
+                (
+                    format!(" {} ({}) ", k.label(), self.entries(k).len()),
+                    format!(" {} ", n + 1),
+                )
+            })
+            .collect();
+        let active = ListKind::ALL
+            .iter()
+            .position(|&k| k == self.kind)
+            .unwrap_or(0);
+        let width = usize::from(tabs_a.width);
+        let mut spans = crate::ui::strip(&labels, active, width, &mut self.tab_scroll);
+        let note = format!(
+            " online-mode: {}  white-list: {}",
+            self.online_mode, self.whitelist_on
+        );
+        let used: usize = spans.iter().map(Span::width).sum();
+        // 広いときは今までどおり (端で切れる)
+        if width >= 100 || used + crate::wrap::width(&note) <= width {
+            spans.push(Span::styled(note, Style::new().fg(Color::DarkGray)));
         }
-        spans.push(Span::styled(
-            format!(
-                " online-mode: {}  white-list: {}",
-                self.online_mode, self.whitelist_on
-            ),
-            Style::new().fg(Color::DarkGray),
-        ));
         f.render_widget(Paragraph::new(Line::from(spans)), tabs_a);
 
         let i = idx(self.kind);
@@ -617,6 +629,21 @@ impl Pane for PlayersTab {
                 ],
             ),
         };
+        // 狭いときは右の付加情報から列を落とす
+        let inner = area.width.saturating_sub(2);
+        let show: Vec<bool> = match self.kind {
+            ListKind::Whitelist => vec![true, inner >= 56],
+            ListKind::Ops => vec![true, true, inner >= 44, inner >= 76],
+            ListKind::Bans | ListKind::IpBans => {
+                vec![true, true, inner >= 46, inner >= 60, inner >= 90]
+            }
+        };
+        let mut widths = widths;
+        if self.kind == ListKind::IpBans && inner < 100 {
+            widths[0] = Constraint::Length((inner / 2).min(40));
+        }
+        let widths = crate::ui::columns(widths, &show);
+        let header = crate::ui::columns(header, &show);
         let rows: Vec<Row> = entries
             .iter()
             .enumerate()
@@ -650,7 +677,7 @@ impl Pane for PlayersTab {
                         s(e, "created"),
                     ],
                 };
-                let row = Row::new(cells.into_iter().map(Cell::from));
+                let row = Row::new(crate::ui::columns(cells, &show).into_iter().map(Cell::from));
                 if n == self.cursors[i] {
                     row.style(Style::new().add_modifier(Modifier::REVERSED))
                 } else {

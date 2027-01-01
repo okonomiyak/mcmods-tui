@@ -134,7 +134,7 @@ pub struct CurseForgeClient {
 impl CurseForgeClient {
     pub fn new(base: &str, key: &str) -> Self {
         Self {
-            http: build_client(base).expect("HTTP クライアントを作れません"),
+            http: build_client(base).expect("cannot create the HTTP client"),
             base: base.trim_end_matches('/').to_string(),
             key: key.to_string(),
         }
@@ -296,7 +296,7 @@ pub async fn check(
         let st = match by_fp.get(&u64::from(i.fingerprint)) {
             None => UpdateStatus::NotFound,
             Some(m) => match &mc_final {
-                None => UpdateStatus::Skipped("MCバージョン不明".into()),
+                None => UpdateStatus::Skipped("status.no_mc".into()),
                 Some(mc) => match mods
                     .get(&m.id)
                     .and_then(|cm| pick_latest(cm, mc, loader_final))

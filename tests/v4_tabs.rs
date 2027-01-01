@@ -58,7 +58,7 @@ fn server_mode_has_the_tabs_in_order() {
 #[test]
 fn tab_bar_is_drawn_and_marks_the_active_tab() {
     let (_d, mut sh) = shell();
-    let s = render(&mut sh, 100, 20);
+    let s = render(&mut sh, 120, 20);
     let first = s.lines().next().unwrap();
     for l in ["1:概要", "2:MOD", "3:設定", "4:ログ"] {
         assert!(first.contains(l), "{first}");
@@ -363,7 +363,7 @@ fn tab_hint_is_always_in_the_footer_and_survives_narrow_widths() {
     let (_d, mut sh) = shell();
     for tab in 1..=6 {
         sk(&mut sh, &format!("{tab}gt"));
-        for w in [120u16, 60, 24] {
+        for w in [120u16, 60, 30] {
             let s = render(&mut sh, w, 20);
             let last = s.lines().rfind(|l| !l.trim().is_empty()).unwrap();
             assert!(

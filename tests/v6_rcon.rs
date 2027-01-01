@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mcsrv_tui::server::rcon::{self, RconClient, Secret};
-use mcsrv_tui::tabs::server::NO_SENDER;
 use mcsrv_tui::tabs::{Pane, Sender, TabId};
 use shellkit::*;
 
@@ -159,8 +158,8 @@ fn external_server_without_rcon_is_read_only_with_a_hint() {
     assert!(pump(&mut sh, 5000, |s| console_has(s, "Done (3.2s)!")));
     sk(&mut sh, "i");
     assert!(!sh.srv.captures_input());
-    assert_eq!(msg(&sh), NO_SENDER);
-    assert!(NO_SENDER.contains("enable-rcon=true"));
+    assert_eq!(msg(&sh), mcsrv_tui::t!("server.no_way_to_send"));
+    assert!(mcsrv_tui::t!("server.no_way_to_send").contains("enable-rcon=true"));
     let s = render(&mut sh, 160, 30);
     assert!(s.contains("RCON を有効にすると"), "{s}");
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 use mcsrv_tui::server::launch::{self, resolve};
 use mcsrv_tui::server::{ServerInfo, detect};
 use mcsrv_tui::shell::Shell;
-use mcsrv_tui::tabs::server::{EULA_PROMPT, KILL_PROMPT, QUIT_PROMPT, ServerMsg};
+use mcsrv_tui::tabs::server::ServerMsg;
 use mcsrv_tui::tabs::{Pane, TabId};
 use shellkit::*;
 
@@ -257,7 +257,7 @@ fn start_console_input_stop_and_start_again() {
     let pid2 = child_pid().unwrap();
     assert_ne!(pid, pid2);
     sk(&mut sh, "X");
-    assert_eq!(sh.srv.hint(), mcsrv_tui::tabs::server::STOP_PROMPT);
+    assert_eq!(sh.srv.hint(), mcsrv_tui::t!("server.stop_the_server_y"));
     sk(&mut sh, "y");
     assert!(pump(&mut sh, 5000, |s| !s.srv.alive()));
     assert!(gone(pid2));
@@ -291,7 +291,7 @@ fn ignored_stop_times_out_and_kill_takes_the_whole_process_group() {
     );
     assert!(alive(&sh), "still running after the timeout");
     sk(&mut sh, ":kill<CR>");
-    assert_eq!(sh.srv.hint(), KILL_PROMPT);
+    assert_eq!(sh.srv.hint(), mcsrv_tui::t!("server.force_kill_the_world"));
     sk(&mut sh, "n");
     assert!(alive(&sh), "n keeps it running");
     sk(&mut sh, ":kill<CR>y");
@@ -382,7 +382,7 @@ fn quitting_while_our_server_runs_asks_and_leaves_no_orphan() {
     // n cancels the quit; the server keeps running
     sk(&mut sh, ":q<CR>");
     assert!(sh.quit_confirm && !sh.should_quit);
-    assert_eq!(msg(&sh), QUIT_PROMPT);
+    assert_eq!(msg(&sh), mcsrv_tui::t!("server.the_server_is_running"));
     sk(&mut sh, "n");
     assert!(!sh.quit_confirm && !sh.should_quit && alive(&sh));
 
@@ -436,7 +436,7 @@ fn eula_is_offered_first_and_double_start_is_refused() {
     write(d.path(), "eula.txt", "eula=false\n");
     let mut sh = server_tab(d.path());
     sk(&mut sh, "S");
-    assert_eq!(sh.srv.hint(), EULA_PROMPT);
+    assert_eq!(sh.srv.hint(), mcsrv_tui::t!("server.accept_the_eula_https"));
     sk(&mut sh, "n");
     assert!(!sh.srv.alive());
     assert!(

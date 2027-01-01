@@ -19,9 +19,6 @@ use crate::server::config::{
 };
 use crate::server::{fmt_size, fmt_time};
 
-pub const NO_FOLDERS: &str = "コンフィグフォルダが見つかりません";
-pub const RUNNING_NOTE: &str = "サーバー起動中: 再起動するまで反映されないことがあります";
-
 /// バックグラウンドからの結果。
 #[derive(Debug)]
 pub enum ConfigMsg {
@@ -70,6 +67,8 @@ pub struct ConfigTab {
     vtop: usize,
     view_rows: usize,
     xoff: usize,
+    /// 狭いのでツリーかビューアの片方だけを出している。
+    narrow: bool,
     tree_search: Option<String>,
     view_search: Option<String>,
     /// 名前検索用の全エントリ (再スキャンで捨てる)。
@@ -102,6 +101,7 @@ impl ConfigTab {
             vtop: 0,
             view_rows: 10,
             xoff: 0,
+            narrow: false,
             tree_search: None,
             view_search: None,
             all: None,
@@ -344,6 +344,9 @@ impl ConfigTab {
                     }
                 } else {
                     self.open_file(&row.path);
+                    if self.narrow {
+                        self.set_focus(Focus::Viewer);
+                    }
                 }
             }
             KeyCode::Enter => {
@@ -378,6 +381,8 @@ impl ConfigTab {
             return;
         }
         match key.code {
+            KeyCode::Char('h') if self.narrow => self.set_focus(Focus::Tree),
+            KeyCode::Left if self.narrow && self.xoff == 0 => self.set_focus(Focus::Tree),
             KeyCode::Char('0') => self.xoff = 0,
             KeyCode::Right => self.xoff += 8 * count.unwrap_or(1),
             KeyCode::Left => self.xoff = self.xoff.saturating_sub(8 * count.unwrap_or(1)),
@@ -608,6 +613,14 @@ impl Pane for ConfigTab {
             );
             return;
         }
+        self.narrow = area.width < 70;
+        if self.narrow {
+            match self.focus {
+                Focus::Tree => self.draw_tree(f, area),
+                Focus::Viewer => self.draw_viewer(f, area),
+            }
+            return;
+        }
         let tree_w = (area.width / 3).clamp(10, 40).min(area.width);
         let [left, right] =
             Layout::horizontal([Constraint::Length(tree_w), Constraint::Min(0)]).areas(area);
@@ -689,6 +702,18 @@ impl ConfigTab {
                 ),
                 Err(_) => format!(" {} ", o.rel),
             },
+        };
+        let room = usize::from(area.width.saturating_sub(2));
+        let title = match &self.open {
+            // パスは末尾を残して縮める
+            Some(o) if crate::wrap::width(&title) > room => {
+                let rest =
+                    room.saturating_sub(crate::wrap::width(&title) - crate::wrap::width(&o.rel));
+                let short =
+                    title.replacen(&o.rel, &crate::wrap::short_path(&o.rel, rest.max(12)), 1);
+                crate::wrap::truncate(&short, room)
+            }
+            _ => title,
         };
         let block = Block::bordered().title(title).border_style(border(focused));
         let inner = block.inner(area);

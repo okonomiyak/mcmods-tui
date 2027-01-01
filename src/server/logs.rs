@@ -276,8 +276,13 @@ pub fn load(path: &Path) -> std::io::Result<Loaded> {
     let mut it = buf.split(|&b| b == b'\n').peekable();
     while let Some(seg) = it.next() {
         if it.peek().is_none() {
-            // 最後の区切りの後ろ: 改行で終わっていなければ途中の行
+            // 最後の区切りの後ろ: 改行で終わっていなければ途中の行。
+            // 表示はするが、レベルの引き継ぎは行が完成してから
             partial = seg.to_vec();
+            if !partial.is_empty() {
+                let line = classifier.clone().classify(decode_line(seg));
+                push_capped(&mut lines, line, &mut truncated);
+            }
         } else {
             push_capped(
                 &mut lines,
@@ -335,6 +340,8 @@ pub enum Poll {
     Appended {
         state: FollowState,
         lines: Vec<LogLine>,
+        /// `lines` の先頭は、前回出した途中の行の続き (置き換える)。
+        replace: bool,
     },
     /// 切り詰め・ローテーションなどで読み直しが必要。
     Reset,
@@ -382,7 +389,14 @@ pub fn poll(state: &FollowState) -> Poll {
         }
     }
     next.classifier_last = classifier.last;
-    Poll::Appended { state: next, lines }
+    if !next.partial.is_empty() {
+        lines.push(classifier.classify(decode_line(&next.partial)));
+    }
+    Poll::Appended {
+        state: next,
+        lines,
+        replace: !state.partial.is_empty(),
+    }
 }
 
 /// 先頭から数えて `lines` 行を上限に、古い方を捨てる。捨てたら true。

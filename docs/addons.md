@@ -134,7 +134,7 @@ TUI では `:addon install <取得元>` と `:addon update [名前]` です (`Ta
 ## API
 
 `init.lua` で使える `mcsrv.keymap` `mcsrv.send` `mcsrv.notify` `mcsrv.action` `mcsrv.tab` `mcsrv.set_option`
-`mcsrv.lang` などもそのまま使えます (README の「設定 (Lua)」)。
+`mcsrv.lang` などもそのまま使えます ([設定 (Lua)](lua.md))。
 `mcsrv.lang()` を引数なしで呼ぶと、いまの言語 (`"ja"` / `"en"` / 自作言語名) が返ります。
 下の API は `init.lua` からも使えます。
 
@@ -201,6 +201,8 @@ tab:select(3)   -- 3 行目を選ぶ
 `on_key` の 2 つ目の引数は `{ row, count }` です。
 `row` は反転表示されている行の番号 (`render` が返した行を 1 から数えたもの。`\n` を含む文字列は行ごとに分けて数えます。行がなければ nil)、
 `count` はキーの前に打った数字です (なければ nil)。選択行は `refresh()` をまたいで同じ番号のままです。
+
+タブの行が画面の幅より長いときは自動で折り返して表示します。`row` は折り返す前の行の番号のままです。
 
 ```lua
 mcsrv.ui.popup(lines, { title = "題" })

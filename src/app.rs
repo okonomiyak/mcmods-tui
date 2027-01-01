@@ -90,6 +90,9 @@ pub struct App {
     pub offline: bool,
     pub generation: u64,
     pub show_help: bool,
+    pub help_scroll: crate::wrap::BoxScroll,
+    /// 確認の枠のスクロール。
+    pub box_scroll: crate::wrap::BoxScroll,
     pub should_quit: bool,
     pub last_search: Option<String>,
     pub last_forward: bool,
@@ -226,12 +229,14 @@ impl App {
             plugin: false,
             tab_hint: false,
             hint_override: None,
-            tab_hint_text: crate::ui::TAB_HINT.to_string(),
+            tab_hint_text: String::new(),
             help_text: None,
             showcmd_override: None,
             offline: opts.offline,
             generation: 1,
             show_help: false,
+            help_scroll: Default::default(),
+            box_scroll: Default::default(),
             should_quit: false,
             last_search: None,
             last_forward: true,
@@ -837,10 +842,17 @@ impl App {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<Effect> {
         if self.show_help {
-            self.show_help = false;
+            if !self.help_scroll.key(key.code) {
+                self.show_help = false;
+                self.help_scroll = Default::default();
+            }
             return None;
         }
         if self.confirm.is_some() {
+            if self.box_scroll.key(key.code) {
+                return None;
+            }
+            self.box_scroll = Default::default();
             return self.handle_confirm_key(key);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);

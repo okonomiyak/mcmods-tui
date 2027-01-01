@@ -832,6 +832,48 @@ pub const ACTIONS: &[ActionDef] = &[
         "横スクロールを戻す",
         "Reset horizontal scroll",
     ),
+    a(
+        "logs",
+        "wrap.toggle",
+        &["w"],
+        "長い行の折り返しを切り替え",
+        "Toggle line wrapping",
+    ),
+    a(
+        "logs",
+        "scroll.line_down",
+        &["<C-e>"],
+        "1 行下へ (長い行は行の中を進む)",
+        "Down one row (inside a long line first)",
+    ),
+    a(
+        "logs",
+        "scroll.line_up",
+        &["<C-y>"],
+        "1 行上へ",
+        "Up one row",
+    ),
+    a(
+        "server",
+        "wrap.toggle",
+        &["w"],
+        "長い行の折り返しを切り替え",
+        "Toggle line wrapping",
+    ),
+    a(
+        "server",
+        "scroll.line_down",
+        &["<C-e>"],
+        "1 行下へ (長い行は行の中を進む)",
+        "Down one row (inside a long line first)",
+    ),
+    a(
+        "server",
+        "scroll.line_up",
+        &["<C-y>"],
+        "1 行上へ",
+        "Up one row",
+    ),
     // modrinth
     a(
         "mods",
@@ -938,7 +980,7 @@ pub fn list_actions_text() -> String {
                 "  {:<24} {:<22} {}\n",
                 d.name,
                 d.keys.join(" "),
-                d.ja
+                crate::i18n::action_desc(d)
             ));
         }
     }

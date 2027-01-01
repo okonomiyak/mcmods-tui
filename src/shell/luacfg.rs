@@ -39,7 +39,8 @@ impl Shell {
     }
 
     fn reload_lua(&mut self) {
-        crate::i18n::install(crate::i18n::Lang::default());
+        let base = self.lang.base();
+        crate::i18n::install(crate::i18n::Lang::named(&base));
         let mut host = LuaHost::new(self.lua_path.clone(), self.lua_explicit);
         // アドオンのタブは作り直す。開いていたタブは名前で戻す
         let active = self.tab_name(self.active_tab());
@@ -48,16 +49,44 @@ impl Shell {
         self.active = self.active.min(self.tabs.len() - 1);
         host.shared.borrow_mut().tabs = self.tabs.iter().map(|t| self.tab_name(*t)).collect();
         self.prepare_host(&mut host);
+        {
+            let mut sh = host.shared.borrow_mut();
+            sh.lang.name = base;
+            sh.lang_force = self.lang.force().cloned();
+        }
         if let Some(p) = self.lua_path.as_deref().and_then(|p| p.parent()) {
             host.shared.borrow_mut().reg.config_dir = p.to_path_buf();
         }
         host.load_file();
         self.load_addons(&mut host);
+        self.finish_lang(&mut host);
         self.engine.reset();
         self.adopt_lua(host);
         self.addons_loaded();
         if let Some(i) = self.tabs.iter().position(|t| self.tab_name(*t) == active) {
             self.active = i;
+        }
+    }
+
+    /// 読み込みが終わった後の言語を確定する。自作言語はここで初めて揃う。
+    fn finish_lang(&mut self, host: &mut LuaHost) {
+        let mut sh = host.shared.borrow_mut();
+        self.lang.lua = sh.lang_lua.take();
+        // 読み込み後の mcsrv.lang() はそのまま効く
+        let force = sh.lang_force.take();
+        let wanted = force.clone().unwrap_or_else(|| sh.lang.name.clone());
+        if wanted.is_empty() {
+            return;
+        }
+        match sh.lang.resolve(&wanted) {
+            Some(name) => sh.lang.name = name,
+            None => {
+                // 覚えていた言語が無くなったときは黙って ja にする
+                sh.lang.name.clear();
+                if force.is_some() {
+                    sh.errors.push(crate::t!("lang.unknown", name = wanted));
+                }
+            }
         }
     }
 

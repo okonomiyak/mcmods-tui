@@ -14,8 +14,6 @@ use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table};
 use super::{DrawCtx, Out, Pane, nav, scroll_into_view};
 use crate::server::props::{KeyDef, Props, Ty, find_def, known_keys, ty_label, validate};
 
-pub const E37: &str = "E37: 変更が保存されていません (:q! で破棄)";
-
 #[derive(Debug, Clone)]
 pub struct Editor {
     pub key: String,
@@ -404,13 +402,7 @@ impl SettingsTab {
         ])];
         match def {
             Some(d) => {
-                let pid = format!("prop.{}", d.key);
-                let text = crate::i18n::tr(&pid);
-                v.push(Line::from(if text == pid {
-                    d.desc.to_string()
-                } else {
-                    text
-                }));
+                v.push(Line::from(crate::i18n::tr(&format!("prop.{}", d.key))));
                 v.push(Line::from(vec![
                     Span::styled(crate::t!("settings.type"), dim),
                     Span::raw(ty_label(d.ty)),
@@ -581,6 +573,13 @@ impl Pane for SettingsTab {
         if dirty {
             title.push_str("[+] ");
         }
+        let room = usize::from(area.width.saturating_sub(2));
+        if crate::wrap::width(&title) > room {
+            let path = self.path.display().to_string();
+            let rest = room.saturating_sub(crate::wrap::width(&title) - crate::wrap::width(&path));
+            let short = title.replacen(&path, &crate::wrap::short_path(&path, rest.max(12)), 1);
+            title = crate::wrap::truncate(&short, room);
+        }
         let mut block = Block::bordered().title(title);
         if !self.file_exists {
             block = block.title_bottom(crate::t!("settings.no_file_w_to"));
@@ -643,7 +642,11 @@ impl Pane for SettingsTab {
             rows,
             [
                 Constraint::Length(1),
-                Constraint::Length(34),
+                Constraint::Length(if area.width >= 70 {
+                    34
+                } else {
+                    area.width * 9 / 20
+                }),
                 Constraint::Fill(1),
             ],
         )
@@ -676,15 +679,41 @@ impl Pane for SettingsTab {
                     Style::new().fg(Color::DarkGray),
                 )));
             }
+            let prefix_w = Line::from(format!("{} = ", ed.key)).width();
+            let before: String = ed.buf[..ed.cur].iter().collect();
+            // 長い値はカーソルが見える位置まで横にずらす
+            let shift = (prefix_w + Line::from(before).width())
+                .saturating_sub(desc_inner.width.saturating_sub(1).into());
+            if let Some(first) = lines.first_mut() {
+                let whole: String = first.spans.iter().map(|s| s.content.as_ref()).collect();
+                let mut skipped = 0;
+                let rest: String = whole
+                    .chars()
+                    .skip_while(|c| {
+                        let skip = skipped < shift;
+                        skipped += crate::wrap::width(&c.to_string());
+                        skip
+                    })
+                    .collect();
+                if shift > 0 {
+                    *first = Line::from(rest);
+                }
+            }
             f.render_widget(Paragraph::new(lines), desc_inner);
             let prefix_w = Line::from(format!("{} = ", ed.key)).width();
             let before: String = ed.buf[..ed.cur].iter().collect();
-            let x = desc_inner.x + (prefix_w + Line::from(before).width()) as u16;
+            let x = desc_inner.x + (prefix_w + Line::from(before).width() - shift) as u16;
             if desc_inner.width > 0 && desc_inner.height > 0 {
                 f.set_cursor_position((x.min(desc_inner.right().saturating_sub(1)), desc_inner.y));
             }
         } else if let Some(k) = self.current_key().map(str::to_string) {
-            f.render_widget(Paragraph::new(self.describe(&k)), desc_inner);
+            let mut lines = self.describe(&k);
+            // 狭くて表の値が切れるときは、説明の先頭に全体を出す
+            if area.width < 70 {
+                lines.insert(0, Line::from(self.display_value(&k)));
+            }
+            let lines = crate::wrap::wrap_lines(&lines, desc_inner.width.into(), true);
+            f.render_widget(Paragraph::new(lines), desc_inner);
         }
 
         // 選択式のピッカー

@@ -365,6 +365,10 @@ impl OverviewTab {
 }
 
 impl Pane for OverviewTab {
+    fn prompting(&self) -> bool {
+        self.pending_eula
+    }
+
     fn captures_input(&self) -> bool {
         self.pending_eula
     }
@@ -467,7 +471,7 @@ impl Pane for OverviewTab {
         let inner = block.inner(area);
         f.render_widget(block, area);
         self.rows = inner.height as usize;
-        let lines = self.lines(ctx);
+        let lines = crate::wrap::wrap_lines(&self.lines(ctx), inner.width.into(), true);
         let max_scroll = lines.len().saturating_sub(inner.height as usize);
         self.scroll = self.scroll.min(max_scroll);
         f.render_widget(Paragraph::new(lines).scroll((self.scroll as u16, 0)), inner);

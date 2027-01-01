@@ -18,6 +18,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha1 = "0.11.0"
+sha2 = "0.11"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toml = "1.2.3"
 zip = "9.9.0"
@@ -25,6 +26,8 @@ yaml-rust2 = "0.13.2"
 fastnbt = "2.6.3"
 md-5 = "0.11.0"
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+unicode-width = "0.2"
+unicode-segmentation = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -118,6 +118,7 @@ pub struct Detail {
 }
 
 pub struct ModrinthTab {
+    box_scroll: crate::wrap::BoxScroll,
     /// API の基準 URL (テストと Lua から差し替えられる)。
     pub base: String,
     /// 初めて開いたときに人気順を自動で読み込むか (`--offline` では読まない)。
@@ -191,6 +192,7 @@ impl std::fmt::Debug for ModrinthTab {
 impl ModrinthTab {
     pub fn new() -> Self {
         Self {
+            box_scroll: Default::default(),
             base: crate::api::modrinth::DEFAULT_BASE.to_string(),
             auto_load: true,
             mc: None,
@@ -651,6 +653,10 @@ fn versions_key(id: &str, loaders: &[String], gv: &[String]) -> String {
 }
 
 impl Pane for ModrinthTab {
+    fn prompting(&self) -> bool {
+        self.input.is_some()
+    }
+
     fn captures_input(&self) -> bool {
         self.input.is_some() || self.confirm.is_some()
     }
@@ -817,7 +823,7 @@ impl Pane for ModrinthTab {
             self.draw_list(f, area);
         }
         if let Some(t) = self.confirm_text() {
-            crate::ui::draw_wrapped_box(f, area, &t);
+            crate::ui::draw_box(f, area, &t, None, &mut self.box_scroll);
         }
     }
 }
@@ -863,7 +869,15 @@ impl ModrinthTab {
     }
 
     fn draw_list(&mut self, f: &mut Frame, area: Rect) {
-        let block = Block::bordered().title(self.title());
+        let room = usize::from(area.width.saturating_sub(2));
+        let mut title = self.title();
+        // 入らないときは件数 (読み込み中) を残して、間の項目を落とす
+        let mut parts: Vec<&str> = title.trim().split(" | ").collect();
+        while parts.len() > 2 && parts.join(" | ").len() + 2 > room {
+            parts.remove(parts.len() - 2);
+        }
+        title = crate::wrap::truncate(&format!(" {} ", parts.join(" | ")), room);
+        let block = Block::bordered().title(title);
         let inner = block.inner(area);
         f.render_widget(block, area);
         if inner.width == 0 || inner.height == 0 {
@@ -883,6 +897,7 @@ impl ModrinthTab {
             } else {
                 crate::t!("modrinth.not_loaded")
             };
+            let text = crate::wrap::wrap_lines(&[Line::from(text)], w, true);
             f.render_widget(
                 Paragraph::new(text).style(Style::new().fg(Color::DarkGray)),
                 list,
@@ -900,10 +915,9 @@ impl ModrinthTab {
                 .current_hit()
                 .map(|h| h.description.clone())
                 .unwrap_or_default();
+            let text = crate::wrap::wrap_lines(&[Line::from(text)], w, true);
             f.render_widget(
-                Paragraph::new(text)
-                    .style(Style::new().fg(Color::DarkGray))
-                    .wrap(ratatui::widgets::Wrap { trim: true }),
+                Paragraph::new(text).style(Style::new().fg(Color::DarkGray)),
                 r,
             );
         }
@@ -934,7 +948,7 @@ impl ModrinthTab {
             right.push(date);
         }
         let right = right.join(" ");
-        let author_w = if w >= 56 { 14 } else { 0 };
+        let author_w = if w >= 70 { 14 } else { 0 };
         let right_w = Span::raw(right.clone()).width();
         let mark_w = if mark.is_empty() {
             0
@@ -1170,12 +1184,16 @@ impl ModrinthTab {
                         _ => Color::DarkGray,
                     };
                     let is_inst = installed_versions.iter().any(|iv| iv == &pv.version_number);
-                    let mut s = format!(
-                        "  {}  {}  ↓{}",
-                        pad(&pv.version_number, 18),
-                        ymd(&pv.date_published),
-                        compact(pv.downloads)
-                    );
+                    let mut s = if width >= 60 {
+                        format!(
+                            "  {}  {}  ↓{}",
+                            pad(&pv.version_number, 18),
+                            ymd(&pv.date_published),
+                            compact(pv.downloads)
+                        )
+                    } else {
+                        format!(" {}", pv.version_number)
+                    };
                     let deps = pv.required_deps();
                     if deps > 0 {
                         s.push_str(&format!("  {}", crate::t!("modrinth.d.deps", n = deps)));
@@ -1203,10 +1221,20 @@ impl ModrinthTab {
                 }
             }
         }
+        // 長い行 (URL など) は折り返す。版の選択位置は折り返した後の行で数える
+        let mut wrapped = Vec::new();
+        let mut sel_row = 0;
+        for (i, l) in lines.iter().enumerate() {
+            if i == ver_start + d.vsel {
+                sel_row = wrapped.len();
+            }
+            wrapped.extend(crate::wrap::wrap_line(l, width, true));
+        }
+        let lines = wrapped;
         let max_scroll = lines.len().saturating_sub(self.rows);
         if d.follow_sel {
             d.follow_sel = false;
-            let row = ver_start + d.vsel;
+            let row = sel_row;
             if row < d.scroll {
                 d.scroll = row;
             } else if row >= d.scroll + self.rows {

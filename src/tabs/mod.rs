@@ -146,6 +146,8 @@ pub enum ShellEffect {
     },
     /// アドオンの取得・書き込み (別スレッドで行う)。
     AddonInstall(Box<crate::addon::install::Job>),
+    /// `:wget` の通信 (別スレッドで行う)。
+    Wget(Box<crate::wget::Start>),
     AddonExec {
         epoch: u64,
         id: u64,
@@ -357,6 +359,10 @@ impl SdView {
 pub trait Pane {
     /// 通常のキー処理を奪うか (値の編集・ピッカーなど)。
     fn captures_input(&self) -> bool {
+        false
+    }
+    /// 下の行が、読めないと困る問いかけや打ちかけの入力か (入らなければ枠で出す)。
+    fn prompting(&self) -> bool {
         false
     }
     fn on_key(&mut self, key: KeyEvent, count: Option<usize>, out: &mut Out);

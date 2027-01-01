@@ -228,7 +228,13 @@ fn known_keys_cover_the_common_vanilla_keys() {
     let mut seen = std::collections::HashSet::new();
     for d in known_keys() {
         assert!(seen.insert(d.key), "duplicate def {}", d.key);
-        assert!(!d.desc.is_empty(), "{} needs a description", d.key);
+        let id = format!("prop.{}", d.key);
+        assert_ne!(
+            mcsrv_tui::i18n::tr(&id),
+            id,
+            "{} needs a description",
+            d.key
+        );
         // the default must validate against its own type
         assert!(
             validate(Some(&d), d.default).is_ok(),

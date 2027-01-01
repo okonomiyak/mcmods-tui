@@ -6,11 +6,15 @@ use std::path::PathBuf;
 
 mod addons;
 mod keys;
+mod lang;
 mod luacfg;
 mod mclogs_ui;
 mod sdui;
+mod wget;
+
 pub use addons::{AddonTab, Addons, Prompt};
 pub use keys::{Popup, PopupKind, expand_template};
+pub(crate) use keys::{default_mods_help, default_mods_hint};
 pub use sdui::SdState;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -69,16 +73,6 @@ pub fn tabs_for(dir: &std::path::Path, server: &ServerInfo) -> Vec<TabId> {
     v
 }
 
-/// グローバルなヘルプ (タブ切り替え)。
-pub const GLOBAL_HELP: &[&str] = &[
-    "タブ (全タブ共通)",
-    "  gt / gT / Tab / Shift-Tab   次 / 前のタブ (3gt で 3 番目へ)",
-    "  :tab N / :tabn / :tabp      タブを移動 (:tabfirst :tablast)",
-    "  :h / F1 / ?(概要のみ)        このヘルプ",
-    "  :q / :q! / :wq / :x         終了 (設定に未保存の変更があると :q は拒否)",
-    "",
-];
-
 pub struct Shell {
     pub dir: PathBuf,
     pub mode: DirMode,
@@ -109,6 +103,13 @@ pub struct Shell {
     pub should_quit: bool,
     /// 非 MOD タブ用のヘルプ表示。
     pub help: bool,
+    pub help_scroll: crate::wrap::BoxScroll,
+    /// 確認の枠のスクロール。
+    pub box_scroll: crate::wrap::BoxScroll,
+    /// タブの帯の左端。
+    pub tab_scroll: usize,
+    /// 画面が小さすぎて何も出せていない。
+    pub too_small: bool,
     pub input: Option<InputState>,
     pub count: Option<usize>,
     pub prefix: Option<char>,
@@ -127,6 +128,7 @@ pub struct Shell {
     pub lua_explicit: bool,
     /// 言語を他のスレッドの既定にもする (main だけが立てる)。
     pub lang_global: bool,
+    lang: lang::LangState,
     /// mclo.gs の API (Lua の `mclogs_api` で変えられる)。
     pub mclogs_api: String,
     /// systemd 連携と疎通確認の状態。
@@ -137,6 +139,7 @@ pub struct Shell {
     pub history_path: Option<PathBuf>,
     /// アドオン (タブ・イベント・確認など)。
     pub addons: Addons,
+    wget: wget::WgetState,
     /// アドオンの取得元の基準 URL (テストで差し替える)。
     pub addon_base: String,
     upload_confirm: Option<(String, String)>,
@@ -210,6 +213,10 @@ impl Shell {
             server,
             should_quit: false,
             help: false,
+            help_scroll: Default::default(),
+            box_scroll: Default::default(),
+            tab_scroll: 0,
+            too_small: false,
             input: None,
             count: None,
             prefix: None,
@@ -223,11 +230,13 @@ impl Shell {
             lua_path: None,
             lua_explicit: false,
             lang_global: false,
+            lang: Default::default(),
             mclogs_api: crate::mclogs::DEFAULT_API.to_string(),
             sd,
             offline: opts.offline,
             history_path: None,
             addons: Addons::default(),
+            wget: Default::default(),
             addon_base: crate::addon::install::CODELOAD.into(),
             upload_confirm: None,
             upload_prompt: None,
@@ -644,6 +653,12 @@ impl Shell {
         if let Some(v) = self.addon_command(cmd) {
             return Some(v);
         }
+        if let Some(v) = self.wget_command(cmd) {
+            return Some(v);
+        }
+        if let Some(v) = self.lang_command(cmd) {
+            return Some(v);
+        }
         if !self.multi_tab() {
             return None;
         }
@@ -779,7 +794,8 @@ impl Shell {
             | ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
             | ServerMsg::AddonEdit { .. }
-            | ServerMsg::AddonInstall(_) => {
+            | ServerMsg::AddonInstall(_)
+            | ServerMsg::Wget { .. } => {
                 self.addon_message(msg);
                 return Vec::new();
             }
@@ -889,7 +905,7 @@ impl Shell {
     fn list_key(&mut self, id: TabId, key: KeyEvent) -> Vec<ShellEffect> {
         if key.code == KeyCode::Tab && self.list_app(id).mode == Mode::Command {
             let text = self.list_app(id).input.clone();
-            if let Some(done) = self.complete_addon(&text) {
+            if let Some(done) = self.complete_command(&text) {
                 self.list_app(id).input = done;
             }
             return Vec::new();
@@ -940,7 +956,11 @@ impl Shell {
             let m = self.list_app(id);
             if m.confirm.is_none() && m.mode == Mode::Command && key.code == KeyCode::Enter {
                 let cmd = m.input.trim().to_string();
-                if let Some(v) = self.addon_command(&cmd) {
+                if let Some(v) = self
+                    .addon_command(&cmd)
+                    .or_else(|| self.wget_command(&cmd))
+                    .or_else(|| self.lang_command(&cmd))
+                {
                     let m = self.list_app(id);
                     m.input.clear();
                     m.mode = Mode::Normal;
@@ -996,7 +1016,10 @@ impl Shell {
     fn pane_key(&mut self, key: KeyEvent) -> Vec<ShellEffect> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if self.help {
-            self.help = false;
+            if !self.help_scroll.key(key.code) {
+                self.help = false;
+                self.help_scroll = Default::default();
+            }
             return Vec::new();
         }
         let id = self.active_tab();
@@ -1125,7 +1148,7 @@ impl Shell {
             && inp.kind == InputKind::Command
         {
             let text = inp.text.clone();
-            if let (Some(done), Some(inp)) = (self.complete_addon(&text), self.input.as_mut()) {
+            if let (Some(done), Some(inp)) = (self.complete_command(&text), self.input.as_mut()) {
                 inp.text = done;
             }
             return Vec::new();

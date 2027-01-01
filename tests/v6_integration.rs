@@ -3,7 +3,7 @@ mod shellkit;
 use mcsrv_tui::server::players::{ListKind, new_entry};
 use mcsrv_tui::shell::Shell;
 use mcsrv_tui::tabs::TabId;
-use mcsrv_tui::tabs::players::{RUNNING_PROMPT, command_for};
+use mcsrv_tui::tabs::players::command_for;
 use shellkit::*;
 
 /// Prints "Saved the game" for `save-all flush`; echoes every command.
@@ -348,7 +348,10 @@ fn players_without_a_sender_keep_the_v5_confirm_and_file_write() {
     let mut sh = server_shell(d.path());
     sk(&mut sh, "6gt");
     sk(&mut sh, "aSteve<CR>");
-    assert_eq!(sh.players.confirm.as_ref().unwrap().prompt, RUNNING_PROMPT);
+    assert_eq!(
+        sh.players.confirm.as_ref().unwrap().prompt,
+        mcsrv_tui::t!("players.the_server_is_running")
+    );
     sk(&mut sh, "y");
     assert!(
         std::fs::read_to_string(d.path().join("whitelist.json"))

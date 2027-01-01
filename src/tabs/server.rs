@@ -14,22 +14,17 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::logview::lstyle;
-use super::{DrawCtx, Out, Pane, SdOut, Sender, ShellEffect, nav, scroll_into_view};
+use super::logview::{lstyle, within_delta};
+use super::{DrawCtx, Out, Pane, SdOut, Sender, ShellEffect, nav};
 use crate::completion::{Completer, HELP_OP};
 use crate::server::ServerInfo;
 use crate::server::launch::{Launch, java_warning, resolve};
 use crate::server::logs::{Classifier, FollowState, Loaded, Poll};
 use crate::server::overview::{Eula, accept_eula, latest_crash, probe_status, read_eula};
 use crate::server::systemd::Verb;
+use crate::wrap::{self, Scroll};
 
 pub const CONSOLE_CAP: usize = 20_000;
-pub const EULA_PROMPT: &str = "EULA (https://aka.ms/MinecraftEULA) に同意して起動しますか? (y/n)";
-pub const STOP_PROMPT: &str = "サーバーを停止しますか? (y/n)";
-pub const KILL_PROMPT: &str =
-    "強制終了します。ワールドが破損する可能性があります。よろしいですか? (y/n)";
-pub const QUIT_PROMPT: &str = "サーバーが起動中です。停止してから終了しますか? (y/n)";
-pub const NO_SENDER: &str = "コマンドの送信先がありません (このTUIから起動するか、server.properties で enable-rcon=true と rcon.password を設定してください)";
 
 /// バックグラウンドからの結果。
 #[derive(Debug)]
@@ -108,6 +103,10 @@ pub enum ServerMsg {
         res: Result<(), String>,
     },
     AddonInstall(Box<crate::addon::install::Done>),
+    Wget {
+        id: u64,
+        msg: Box<crate::wget::Msg>,
+    },
     AddonExec {
         epoch: u64,
         id: u64,
@@ -176,8 +175,15 @@ pub struct ServerTab {
     lines: VecDeque<ConsoleLine>,
     classifier: Classifier,
     pub cursor: usize,
-    top: usize,
+    scroll: Scroll,
     view_rows: usize,
+    view_width: usize,
+    /// 折り返さない (`:set nowrap`)。
+    pub nowrap: bool,
+    /// 上限を超えて古い行を捨てたか。
+    dropped: bool,
+    /// 追従中のログの、改行前の行の位置。
+    partial_at: Option<usize>,
     pub follow: bool,
     xoff: usize,
     search: Option<String>,
@@ -357,7 +363,11 @@ impl ServerTab {
             lines: VecDeque::new(),
             classifier: Classifier::default(),
             cursor: 0,
-            top: 0,
+            scroll: Scroll::default(),
+            view_width: 80,
+            nowrap: false,
+            dropped: false,
+            partial_at: None,
             view_rows: 10,
             follow: true,
             xoff: 0,
@@ -456,7 +466,9 @@ impl ServerTab {
         while self.lines.len() > CONSOLE_CAP {
             self.lines.pop_front();
             self.cursor = self.cursor.saturating_sub(1);
-            self.top = self.top.saturating_sub(1);
+            self.scroll.top = self.scroll.top.saturating_sub(1);
+            self.partial_at = self.partial_at.and_then(|i| i.checked_sub(1));
+            self.dropped = true;
         }
     }
 
@@ -495,16 +507,31 @@ impl ServerTab {
         self.push_plain(text, Style::new().fg(Color::Cyan));
     }
 
-    fn push_log_lines(&mut self, lines: Vec<crate::server::logs::LogLine>) {
+    /// ログの行を足す。`replace` なら先頭は前の途中の行の続き、`partial` なら最後は途中の行。
+    fn push_log_lines(
+        &mut self,
+        lines: Vec<crate::server::logs::LogLine>,
+        replace: bool,
+        partial: bool,
+    ) {
+        let mut old = self.partial_at.take().filter(|_| replace);
+        let mut last = None;
         for l in lines {
             let text: String = crate::server::config::sanitize(&l.text);
             let st = lstyle(l.level);
             self.completion.observe(&text);
-            self.lines.push_back(ConsoleLine {
+            let line = ConsoleLine {
                 text: text.clone(),
                 segs: vec![(text, st)],
-            });
+            };
+            let at = old.take().filter(|&i| i < self.lines.len());
+            match at {
+                Some(i) => self.lines[i] = line,
+                None => self.lines.push_back(line),
+            }
+            last = Some(at.unwrap_or(self.lines.len() - 1));
         }
+        self.partial_at = last.filter(|_| partial);
         self.after_push();
     }
 
@@ -772,6 +799,7 @@ impl ServerTab {
             ServerMsg::AddonHttp { .. }
             | ServerMsg::AddonExec { .. }
             | ServerMsg::AddonInstall(_)
+            | ServerMsg::Wget { .. }
             | ServerMsg::AddonEdit { .. }
             | ServerMsg::AddonTail { .. } => {}
             ServerMsg::SdDone { result, .. } => {
@@ -825,8 +853,10 @@ impl ServerTab {
                 }
                 match result {
                     Ok(l) => {
+                        let partial = l.follow.as_ref().is_some_and(|f| !f.partial.is_empty());
                         self.tail_state = l.follow;
-                        self.push_log_lines(l.lines);
+                        self.dropped |= l.truncated;
+                        self.push_log_lines(l.lines, false, partial);
                     }
                     Err(e) => {
                         self.push_plain(
@@ -846,9 +876,14 @@ impl ServerTab {
                 self.tail_inflight = false;
                 match poll {
                     Poll::Unchanged | Poll::Gone => {}
-                    Poll::Appended { state, lines } => {
+                    Poll::Appended {
+                        state,
+                        lines,
+                        replace,
+                    } => {
+                        let partial = !state.partial.is_empty();
                         self.tail_state = Some(state);
-                        self.push_log_lines(lines);
+                        self.push_log_lines(lines, replace, partial);
                     }
                     Poll::Reset => {
                         self.tail_state = None;
@@ -1144,6 +1179,10 @@ impl ServerTab {
 }
 
 impl Pane for ServerTab {
+    fn prompting(&self) -> bool {
+        self.confirm.is_some()
+    }
+
     fn captures_input(&self) -> bool {
         self.input.is_some() || self.confirm.is_some()
     }
@@ -1170,6 +1209,16 @@ impl Pane for ServerTab {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let before = self.cursor;
+        if self.scroll_within(&key, count) {
+            return;
+        }
+        // 長くない行では Ctrl-e / Ctrl-y は j / k と同じ
+        let key = match key.code {
+            KeyCode::Char('e') if ctrl => KeyEvent::from(KeyCode::Down),
+            KeyCode::Char('y') if ctrl => KeyEvent::from(KeyCode::Up),
+            _ => key,
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(c) = nav(self.cursor, self.lines.len(), self.view_rows, &key, count) {
             self.cursor = c;
             let last = self.lines.len().saturating_sub(1);
@@ -1198,6 +1247,13 @@ impl Pane for ServerTab {
                 } else {
                     out.error(crate::t!("server.no_way_to_send"));
                 }
+            }
+            KeyCode::Char('w') if !ctrl => {
+                let on = self.nowrap;
+                self.set_wrap(on, out);
+            }
+            KeyCode::Char('0') | KeyCode::Right | KeyCode::Left if !self.nowrap => {
+                out.info(crate::t!("wrap.no_hscroll"));
             }
             KeyCode::Char('0') => self.xoff = 0,
             KeyCode::Right => self.xoff += 8 * count.unwrap_or(1),
@@ -1246,8 +1302,11 @@ impl Pane for ServerTab {
             "clear" => {
                 self.lines.clear();
                 self.cursor = 0;
-                self.top = 0;
+                self.scroll = Scroll::default();
+                self.dropped = false;
+                self.partial_at = None;
             }
+            "set wrap" | "set nowrap" => self.set_wrap(cmd == "set wrap", out),
             _ => return false,
         }
         true
@@ -1285,7 +1344,7 @@ impl Pane for ServerTab {
     }
 
     fn on_prefixed(&mut self, prefix: char, key: KeyEvent, count: Option<usize>) {
-        if prefix != 'z' {
+        if prefix != 'z' || !self.nowrap {
             return;
         }
         let n = 8 * count.unwrap_or(1).max(1);
@@ -1343,17 +1402,15 @@ impl Pane for ServerTab {
             _ => self.state_title(),
         };
         let title = crate::i18n::tr_args("server.server", &[("0", state)]);
-        let block = Block::bordered().title(title);
+        let room = usize::from(area.width.saturating_sub(2));
+        let mut block = Block::bordered().title(wrap::truncate(&title, room));
+        if self.dropped {
+            let note = crate::t!("server.older_lines_omitted", n = CONSOLE_CAP);
+            block = block.title_bottom(wrap::truncate(&note, room));
+        }
         let inner = block.inner(area);
         f.render_widget(block, area);
         let input_h = u16::from(self.input.is_some() && inner.height > 3);
-        let [info, body, inp] = Layout::vertical([
-            Constraint::Length(2.min(inner.height.saturating_sub(1))),
-            Constraint::Min(0),
-            Constraint::Length(input_h),
-        ])
-        .areas(inner);
-
         let dim = Style::new().fg(Color::DarkGray);
         let cmd_line = match (&ctx.sd, &self.launch) {
             (Some(v), _) => v.unit_line(),
@@ -1381,37 +1438,36 @@ impl Pane for ServerTab {
         if self.sender == Sender::None && self.tail_active {
             l2.push(Span::styled(crate::t!("server.enable_rcon_to_send"), dim));
         }
-        f.render_widget(
-            Paragraph::new(vec![
-                Line::from(Span::styled(cmd_line, dim)),
-                Line::from(l2),
-            ]),
-            info,
+        let head = wrap::wrap_lines(
+            &[Line::from(Span::styled(cmd_line, dim)), Line::from(l2)],
+            inner.width.into(),
+            true,
         );
+        // 見出しは折り返すが、コンソールの場所は残す
+        let cap = if self.lines.is_empty() {
+            inner.height.saturating_sub(2)
+        } else {
+            (inner.height / 3).max(2)
+        };
+        let info_h = (head.len() as u16)
+            .min(cap)
+            .min(inner.height.saturating_sub(1));
+        let [info, body, inp] = Layout::vertical([
+            Constraint::Length(info_h),
+            Constraint::Min(0),
+            Constraint::Length(input_h),
+        ])
+        .areas(inner);
+        f.render_widget(Paragraph::new(head), info);
 
         self.view_rows = (body.height as usize).max(1);
+        self.view_width = (body.width as usize).max(1);
         self.cursor = self.cursor.min(self.lines.len().saturating_sub(1));
-        self.top = scroll_into_view(self.top, self.cursor, self.view_rows, self.lines.len());
-        let search = self.search.as_deref().filter(|p| !p.is_empty());
-        let rows: Vec<Line> = self
-            .lines
-            .iter()
-            .enumerate()
-            .skip(self.top)
-            .take(self.view_rows)
-            .map(|(i, l)| {
-                let mut line = Line::from(render_console_line(l, self.xoff, search));
-                if i == self.cursor && !self.follow {
-                    line = line.style(Style::new().add_modifier(Modifier::REVERSED));
-                }
-                line
-            })
-            .collect();
+        let rows = self.screen();
         if rows.is_empty() {
-            f.render_widget(
-                Paragraph::new(crate::t!("server.s_to_start_startcmd")).style(dim),
-                body,
-            );
+            let text = crate::t!("server.s_to_start_startcmd");
+            let text = wrap::wrap_lines(&[Line::from(text)], self.view_width, true);
+            f.render_widget(Paragraph::new(text).style(dim), body);
         } else {
             f.render_widget(Paragraph::new(rows), body);
         }
@@ -1438,8 +1494,102 @@ impl Pane for ServerTab {
     }
 }
 
-/// コンソールの 1 行を Span にする (横スクロール・検索ハイライト込み)。
-fn render_console_line(l: &ConsoleLine, xoff: usize, search: Option<&str>) -> Vec<Span<'static>> {
+impl ServerTab {
+    fn breaks(&self, text: &str) -> Vec<usize> {
+        let indent = wrap::indent_for(self.view_width);
+        wrap::breaks(text, self.view_width, indent, false)
+    }
+
+    fn rows_of(&self, i: usize) -> usize {
+        if self.nowrap {
+            1
+        } else {
+            self.breaks(&self.lines[i].text).len()
+        }
+    }
+
+    fn screen(&mut self) -> Vec<Line<'static>> {
+        let mut scroll = self.scroll;
+        let (n, h) = (self.lines.len(), self.view_rows);
+        scroll.place(self.cursor, n, h, self.follow, |i| self.rows_of(i));
+        self.scroll = scroll;
+        let indent = wrap::indent_for(self.view_width);
+        let search = self.search.as_deref().filter(|p| !p.is_empty());
+        let mut out = Vec::new();
+        let mut skip = scroll.sub;
+        for i in scroll.top..n {
+            let (xoff, limit) = if self.nowrap {
+                (self.xoff, Some(self.view_width))
+            } else {
+                (0, None)
+            };
+            let (text, segs) = render_console_line(&self.lines[i], xoff, limit, search);
+            let starts = if self.nowrap {
+                vec![0]
+            } else {
+                self.breaks(&text)
+            };
+            for r in skip..starts.len() {
+                if out.len() >= h {
+                    return out;
+                }
+                let end = starts.get(r + 1).copied().unwrap_or(text.len());
+                let mut spans = Vec::new();
+                if r > 0 && indent > 0 {
+                    spans.push(Span::raw(" ".repeat(indent)));
+                }
+                spans.extend(wrap::slice(&text, &segs, starts[r]..end));
+                let mut line = Line::from(spans);
+                if i == self.cursor && !self.follow {
+                    line = line.style(Style::new().add_modifier(Modifier::REVERSED));
+                }
+                out.push(line);
+            }
+            skip = 0;
+            if out.len() >= h {
+                break;
+            }
+        }
+        out
+    }
+
+    /// 画面より長いカーソル行の中を移動する。
+    fn scroll_within(&mut self, key: &KeyEvent, count: Option<usize>) -> bool {
+        if self.nowrap || self.lines.is_empty() {
+            return false;
+        }
+        let Some(delta) = within_delta(key, count, self.view_rows) else {
+            return false;
+        };
+        let cursor = self.cursor.min(self.lines.len() - 1);
+        let rows = self.rows_of(cursor);
+        let moved = self.scroll.within(cursor, self.view_rows, delta, rows);
+        if moved {
+            self.follow =
+                cursor + 1 == self.lines.len() && self.scroll.sub + self.view_rows >= rows;
+        }
+        moved
+    }
+
+    fn set_wrap(&mut self, on: bool, out: &mut Out) {
+        self.nowrap = !on;
+        self.xoff = 0;
+        out.info(if on {
+            crate::t!("wrap.on")
+        } else {
+            crate::t!("wrap.off")
+        });
+    }
+}
+
+/// コンソールの 1 行を (文字列, スタイルの区間) にする (横スクロール・検索ハイライト込み)。
+/// `limit` は折り返さないときの上限 (画面の幅)。
+fn render_console_line(
+    l: &ConsoleLine,
+    xoff: usize,
+    limit: Option<usize>,
+    search: Option<&str>,
+) -> (String, Vec<(usize, Style)>) {
     let mut marks: Vec<(usize, usize)> = Vec::new();
     if let Some(p) = search {
         let lower = l.text.to_ascii_lowercase();
@@ -1450,37 +1600,37 @@ fn render_console_line(l: &ConsoleLine, xoff: usize, search: Option<&str>) -> Ve
             pos += off + pl.len();
         }
     }
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut cur = String::new();
-    let mut cur_style = Style::new();
+    let mut out = String::new();
+    let mut segs: Vec<(usize, Style)> = Vec::new();
     let mut byte = 0usize;
     let mut idx = 0usize;
-    for (text, style) in &l.segs {
+    let mut mark = 0usize;
+    'all: for (text, style) in &l.segs {
         for ch in text.chars() {
             let bi = byte;
             byte += ch.len_utf8();
             idx += 1;
-            if idx <= xoff {
+            if idx <= xoff || ch.is_control() {
                 continue;
             }
+            if limit.is_some_and(|w| idx > xoff + w) {
+                break 'all;
+            }
+            while marks.get(mark).is_some_and(|m| m.1 <= bi) {
+                mark += 1;
+            }
             let mut st = *style;
-            if marks.iter().any(|m| m.0 <= bi && bi < m.1) {
+            if marks.get(mark).is_some_and(|m| m.0 <= bi) {
                 st = st.add_modifier(Modifier::REVERSED).fg(Color::Yellow);
             }
-            if st != cur_style && !cur.is_empty() {
-                spans.push(Span::styled(std::mem::take(&mut cur), cur_style));
-            }
-            cur_style = st;
-            cur.push(ch);
-            if idx > xoff + 4000 {
-                break;
+            out.push(ch);
+            match segs.last_mut() {
+                Some(last) if last.1 == st => last.0 = out.len(),
+                _ => segs.push((out.len(), st)),
             }
         }
     }
-    if !cur.is_empty() {
-        spans.push(Span::styled(cur, cur_style));
-    }
-    spans
+    (out, segs)
 }
 
 #[cfg(test)]

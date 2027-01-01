@@ -45,7 +45,7 @@ pub fn read_packet(r: &mut impl Read) -> std::io::Result<Packet> {
     if !(10..=MAX_PACKET).contains(&len) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("不正なパケット長: {len}"),
+            crate::t!("rcon.bad_length", len = len),
         ));
     }
     let mut buf = vec![0u8; len as usize];
@@ -72,12 +72,12 @@ fn io_err(what: &str, e: std::io::Error) -> String {
 impl RconClient {
     /// 接続してログインする。
     pub fn connect(addr: SocketAddr, password: &str, timeout: Duration) -> Result<Self, String> {
-        let stream =
-            TcpStream::connect_timeout(&addr, timeout).map_err(|e| io_err("接続できません", e))?;
+        let stream = TcpStream::connect_timeout(&addr, timeout)
+            .map_err(|e| io_err(&crate::t!("rcon.connect"), e))?;
         stream
             .set_read_timeout(Some(timeout))
             .and_then(|_| stream.set_write_timeout(Some(timeout)))
-            .map_err(|e| io_err("設定できません", e))?;
+            .map_err(|e| io_err(&crate::t!("rcon.setup"), e))?;
         let mut c = Self { stream, next_id: 1 };
         c.login(password)?;
         Ok(c)
@@ -87,19 +87,20 @@ impl RconClient {
         let id = self.take_id();
         self.stream
             .write_all(&encode(id, TYPE_AUTH, password))
-            .map_err(|e| io_err("送信できません", e))?;
+            .map_err(|e| io_err(&crate::t!("rcon.send"), e))?;
         // 空の RESPONSE_VALUE が先に来ることがあるので、AUTH_RESPONSE (type 2) まで読む
         for _ in 0..4 {
-            let p = read_packet(&mut self.stream).map_err(|e| io_err("応答がありません", e))?;
+            let p = read_packet(&mut self.stream)
+                .map_err(|e| io_err(&crate::t!("rcon.no_reply"), e))?;
             if p.kind == TYPE_COMMAND {
                 return if p.id == -1 {
-                    Err("RCON の認証に失敗しました (rcon.password が違います)".into())
+                    Err(crate::t!("rcon.auth_failed"))
                 } else {
                     Ok(())
                 };
             }
         }
-        Err("RCON: 認証の応答が不正です".into())
+        Err(crate::t!("rcon.bad_auth_reply"))
     }
 
     fn take_id(&mut self) -> i32 {
@@ -122,7 +123,7 @@ impl RconClient {
         out.extend(encode(end, TYPE_RESPONSE, ""));
         self.stream
             .write_all(&out)
-            .map_err(|e| io_err("送信できません", e))?;
+            .map_err(|e| io_err(&crate::t!("rcon.send"), e))?;
         let mut reply = String::new();
         let mut got = false;
         loop {
@@ -143,7 +144,7 @@ impl RconClient {
                 {
                     break;
                 }
-                Err(e) => return Err(io_err("応答を読めません", e)),
+                Err(e) => return Err(io_err(&crate::t!("rcon.read"), e)),
             }
         }
         Ok(reply)

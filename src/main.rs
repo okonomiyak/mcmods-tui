@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use mcsrv_tui::addon;
 use mcsrv_tui::api::{CheckConfig, run_check};
 use mcsrv_tui::app::{Effect, Options};
@@ -25,61 +25,74 @@ use mcsrv_tui::update::{UpdateMsg, run_updates};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
-/// Minecraft サーバーディレクトリを管理する TUI
 #[derive(Parser, Debug)]
-#[command(version, about)]
+#[command(version)]
 struct Cli {
-    /// サーバーのディレクトリ (mods フォルダそのものを指定すると MOD 一覧だけを開く)
     #[arg(default_value = ".")]
     dir: PathBuf,
-    /// 更新チェック対象の Minecraft バージョン (省略時は自動推定)
     #[arg(long)]
     mc_version: Option<String>,
-    /// 更新チェック対象のローダー (省略時は自動推定)
     #[arg(long, value_enum)]
     loader: Option<Loader>,
-    /// ネットワークを使った更新チェックをしない
     #[arg(long)]
     offline: bool,
-    /// アイコンの画像プロトコル (auto: 端末に問い合わせて自動判定)
     #[arg(long, value_enum, default_value = "auto")]
     image_protocol: ImageProtocol,
-    /// TUI を開かず、一覧を書き出して終了する (md / csv / json)
     #[arg(long, value_enum)]
     export: Option<ExportFormat>,
-    /// --export の出力先 (省略時は標準出力)
     #[arg(long, requires = "export")]
     output: Option<PathBuf>,
-    /// Lua 設定ファイル (省略時は $XDG_CONFIG_HOME/mcsrv-tui/init.lua。サーバーのフォルダからは読みません)
     #[arg(long)]
     config: Option<PathBuf>,
-    /// アドオンのフォルダ (省略時は設定フォルダの addons。サーバーのフォルダからは読みません)
     #[arg(long, value_name = "PATH")]
     addons_dir: Option<PathBuf>,
-    /// アドオンを読み込まない
     #[arg(long)]
     no_addons: bool,
-    /// アドオンのひな形を作って終了する
     #[arg(long, value_name = "NAME")]
     new_addon: Option<String>,
-    /// アドオンの一覧を表示して終了する
     #[arg(long)]
     list_addons: bool,
-    /// アドオンを読み込んで登録内容を表示して終了する (TUI・通信なし)
     #[arg(long, value_name = "PATH")]
     check_addon: Option<PathBuf>,
-    /// アドオンをインストールして終了する (同梱の名前 / owner/repo[/path][@ref] / フォルダのパス)
     #[arg(long, value_name = "SOURCE")]
     install_addon: Vec<String>,
-    /// インストールしたアドオンを更新して終了する (名前を省略するとすべて)
     #[arg(long, value_name = "NAME", num_args = 0..=1)]
     update_addons: Option<Option<String>>,
-    /// --install-addon / --update-addons の確認を省略する
     #[arg(long)]
     yes: bool,
-    /// キーマップのコンテキストとアクションの一覧を表示して終了する
     #[arg(long)]
     list_actions: bool,
+    #[arg(long, value_name = "CODE")]
+    lang: Option<String>,
+}
+
+/// `--lang` は、ヘルプの言語を決めるために解析の前に読む。
+fn lang_arg(args: impl Iterator<Item = String>) -> Option<String> {
+    let mut args = args.skip(1).take_while(|a| a != "--");
+    while let Some(a) = args.next() {
+        if a == "--lang" {
+            return args.next();
+        }
+        if let Some(v) = a.strip_prefix("--lang=") {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
+/// ヘルプの文言を現在の言語にして解析する。
+fn parse_cli() -> Cli {
+    use mcsrv_tui::i18n::tr;
+    let mut cmd = Cli::command().about(tr("cli.about"));
+    let ids: Vec<String> = cmd
+        .get_arguments()
+        .map(|a| a.get_id().to_string())
+        .collect();
+    for id in ids {
+        cmd = cmd.mut_arg(&id, |a| a.help(tr(&format!("cli.help.{id}"))));
+    }
+    let matches = cmd.get_matches();
+    Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
 }
 
 fn install_addons(cli: &Cli, dir: PathBuf) -> Result<()> {
@@ -132,17 +145,24 @@ fn spawn_scan(dir: PathBuf, generation: u64, plugin: bool, tx: UnboundedSender<A
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let env = |k: &str| std::env::var(k).ok();
+    let state_dir = addon::default_state_dir(&env, cfg!(windows));
+    // TUI を開かない処理の言語: --lang > 前に :lang で選んだもの > ja
+    let lang = lang_arg(std::env::args())
+        .or_else(|| state_dir.as_deref().and_then(mcsrv_tui::i18n::load_saved));
+    if let Some(name) = &lang {
+        let name = mcsrv_tui::i18n::builtin_alias(name).unwrap_or(name);
+        mcsrv_tui::i18n::install_global(mcsrv_tui::i18n::Lang::named(name));
+    }
+    let cli = parse_cli();
     if cli.list_actions {
         print!("{}", mcsrv_tui::keymap::list_actions_text());
         return Ok(());
     }
-    let env = |k: &str| std::env::var(k).ok();
     let addons_dir = cli
         .addons_dir
         .clone()
         .or_else(|| addon::default_addons_dir(&env, cfg!(windows)));
-    let state_dir = addon::default_state_dir(&env, cfg!(windows));
     if let Some(path) = &cli.check_addon {
         match addon::cli::check(path) {
             Ok(report) => print!("{report}"),
@@ -210,6 +230,7 @@ async fn main() -> Result<()> {
 
     shell.lang_global = true;
     shell.history_path = mcsrv_tui::mclogs::system_state_path();
+    shell.set_lang_options(cli.lang.clone(), state_dir.clone());
     if !cli.no_addons {
         shell.set_addons(addons_dir, state_dir);
     }
@@ -718,7 +739,8 @@ impl Tasks {
             | ShellEffect::AddonHttp { .. }
             | ShellEffect::AddonExec { .. }
             | ShellEffect::AddonTail { .. }
-            | ShellEffect::AddonInstall(_) => {}
+            | ShellEffect::AddonInstall(_)
+            | ShellEffect::Wget(_) => {}
             ShellEffect::ListLogs { generation, dir } => {
                 let tx = tx.clone();
                 tokio::task::spawn_blocking(move || {

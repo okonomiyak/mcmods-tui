@@ -215,7 +215,7 @@ async fn modrinth_available_uptodate_notarget_notfound() {
         UpdateStatus::NoTarget(Source::Modrinth)
     );
     assert!(
-        matches!(out.status("h_unknown"), UpdateStatus::Skipped(ref s) if s.contains("CF")),
+        matches!(out.status("h_unknown"), UpdateStatus::Skipped(ref s) if s == "status.no_cf_key"),
         "no key => Skipped mentioning key, got {:?}",
         out.status("h_unknown")
     );
@@ -602,7 +602,7 @@ async fn mc_unknown_after_modrinth_is_skipped() {
     let c = cfg(&mr.base, "http://127.0.0.1:1", None, None, None);
     let out = run(&c, vec![item("a", 1, Some(Loader::Fabric))]).await;
     assert!(
-        matches!(out.status("a"), UpdateStatus::Skipped(ref s) if s.contains("MC")),
+        matches!(out.status("a"), UpdateStatus::Skipped(ref s) if s == "status.no_mc"),
         "{:?}",
         out.status("a")
     );

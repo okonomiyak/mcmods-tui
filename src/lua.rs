@@ -49,6 +49,10 @@ pub enum Cmd {
 pub struct Shared {
     pub km: Keymap,
     pub lang: Lang,
+    /// 読み込み中に `mcsrv.lang` より優先する言語 (`--lang` / `:lang`)。
+    pub lang_force: Option<String>,
+    /// `mcsrv.lang` で指定された言語。
+    pub lang_lua: Option<String>,
     pub handlers: Vec<RegistryKey>,
     pub errors: Vec<String>,
     pub queue: Vec<Cmd>,
@@ -65,6 +69,8 @@ impl Shared {
         Shared {
             km: Keymap::defaults(),
             lang: Lang::default(),
+            lang_force: None,
+            lang_lua: None,
             handlers: Vec::new(),
             errors: Vec::new(),
             queue: Vec::new(),
@@ -196,9 +202,13 @@ impl LuaHost {
                     // 指定がなければ日本語
                     return Ok(Some(if cur.is_empty() { "ja".into() } else { cur }));
                 };
-                let known = s.borrow().lang.is_known_lang(&name);
-                if known {
-                    s.borrow_mut().lang.name = name;
+                let known = s.borrow().lang.resolve(&name);
+                if let Some(known) = known {
+                    {
+                        let mut sh = s.borrow_mut();
+                        sh.lang_lua = Some(known.clone());
+                        sh.lang.name = sh.lang_force.clone().unwrap_or(known);
+                    }
                     // 以降のエラー文も新しい言語で出す
                     crate::i18n::install(s.borrow().lang.clone());
                 } else {
